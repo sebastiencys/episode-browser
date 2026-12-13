@@ -1,0 +1,83 @@
+export type FinaleKind = 'series_finale' | 'season_finale' | 'mid_season_finale';
+
+export interface TmdbGenre {
+  id?: number;
+  name: string;
+}
+
+export interface TmdbSeasonSummary {
+  season_number: number;
+  episode_count?: number;
+  name?: string;
+  air_date?: string | null;
+}
+
+export interface TmdbEpisodeRef {
+  season_number: number;
+  episode_number: number;
+  air_date?: string | null;
+  episode_type?: string | null;
+}
+
+export interface TmdbShowSummary {
+  id: number;
+  name?: string;
+  first_air_date?: string | null;
+  number_of_seasons?: number;
+  vote_average?: number;
+  poster_path?: string | null;
+  genre_ids?: number[];
+  genres?: Array<TmdbGenre | string>;
+  year?: string;
+  rating?: number;
+  posterPath?: string;
+}
+
+export interface TmdbShowDetails extends TmdbShowSummary {
+  overview?: string;
+  status?: string;
+  in_production?: boolean;
+  seasons?: TmdbSeasonSummary[];
+  next_episode_to_air?: TmdbEpisodeRef | null;
+  last_episode_to_air?: TmdbEpisodeRef | null;
+}
+
+export interface RawEpisode {
+  s: number;
+  e: number;
+  title: string;
+  overview: string;
+  air: string;
+  rating: number;
+  votes: number;
+  still: string;
+  episodeType?: string;
+}
+
+export interface ClassifiedEpisode extends RawEpisode {
+  code: string;
+  finaleKind: FinaleKind | null;
+  isFinalEpisode: boolean;
+}
+
+export interface RecentShowEntry {
+  id: number;
+  name: string;
+  year: string;
+  rating: number;
+  posterPath: string;
+  genres: string[];
+}
+
+export interface GenreSection {
+  genre: string;
+  shows: RecentShowEntry[];
+  isPinnedGenre: boolean;
+}
+
+export interface FinaleSummary {
+  seriesFinale: ClassifiedEpisode | null;
+  seasonFinales: ClassifiedEpisode[];
+  midSeasonFinales: ClassifiedEpisode[];
+  totalFinales: number;
+}

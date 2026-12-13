@@ -1,0 +1,1776 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TMDB Episode Browser</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #0d0d0f;
+      --surface: #1a1a1f;
+      --surface2: #252530;
+      --border: #2e2e3a;
+      --accent: #01b4e4;
+      --accent2: #90cea1;
+      --text: #e0e0e8;
+      --text-muted: #8888a0;
+      --radius: 8px;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      font-size: 14px;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 16px 24px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    header h1 {
+      font-size: 18px;
+      font-weight: 600;
+      color: var(--accent);
+      flex: 1;
+    }
+
+    .api-key-form {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .api-key-form label {
+      color: var(--text-muted);
+      font-size: 12px;
+      white-space: nowrap;
+    }
+
+    input[type="text"], input[type="password"], select {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      color: var(--text);
+      padding: 8px 12px;
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+
+    input[type="text"]:focus, input[type="password"]:focus, select:focus {
+      border-color: var(--accent);
+    }
+
+    button {
+      background: var(--accent);
+      border: none;
+      border-radius: var(--radius);
+      color: #000;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 8px 16px;
+      transition: opacity 0.15s, background 0.15s;
+      white-space: nowrap;
+    }
+
+    button:hover { opacity: 0.85; }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    button.secondary {
+      background: var(--surface2);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+
+    button.secondary:hover {
+      background: var(--border);
+      opacity: 1;
+    }
+
+    button.active-state {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .main {
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 24px;
+    }
+
+    .search-bar {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .search-bar input {
+      flex: 1;
+      font-size: 15px;
+      padding: 10px 14px;
+    }
+
+    .history-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-bottom: 20px;
+    }
+
+    .history-stack.compact {
+      margin-bottom: 14px;
+      padding: 10px 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+    }
+
+    .recent-searches {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      min-height: 28px;
+    }
+
+    .recent-label {
+      color: var(--text-muted);
+      font-size: 12px;
+      white-space: nowrap;
+    }
+
+    .recent-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 4px 10px 4px 12px;
+      font-size: 12px;
+      color: var(--text);
+      transition: border-color 0.15s, background 0.15s;
+    }
+
+    .history-stack.compact .recent-chip {
+      background: var(--surface2);
+    }
+
+    .recent-chip.show-chip {
+      border-color: rgba(144, 206, 161, 0.28);
+    }
+
+    .recent-chip:hover {
+      border-color: var(--accent);
+      background: var(--surface2);
+    }
+
+    .recent-chip-query {
+      background: none;
+      border: none;
+      color: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 0;
+    }
+
+    .recent-chip-query:hover { opacity: 1; color: var(--accent); }
+
+    .recent-chip-meta {
+      color: var(--text-muted);
+      font-size: 11px;
+      font-weight: 400;
+    }
+
+    .recent-chip-remove {
+      background: none;
+      border: none;
+      color: var(--text-muted);
+      font-size: 13px;
+      line-height: 1;
+      padding: 0 2px;
+      font-weight: 400;
+    }
+
+    .recent-chip-remove:hover { color: #ff8080; opacity: 1; }
+
+    .recent-clear-all {
+      background: none;
+      border: none;
+      color: var(--text-muted);
+      font-size: 11px;
+      font-weight: 400;
+      padding: 2px 6px;
+      margin-left: auto;
+    }
+
+    .recent-clear-all:hover { color: var(--text); opacity: 1; }
+
+    .full-bleed-history {
+      width: 90vw;
+      margin-left: calc(50% - 45vw);
+      margin-top: 8px;
+      padding: 20px 32px 28px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+    }
+
+    .full-bleed-history-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+
+    .full-bleed-history-title {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .genre-sections {
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+
+    .genre-subsection.pinned-shows-section {
+      padding: 14px 16px 16px;
+      background: rgba(1, 180, 228, 0.05);
+      border: 1px solid rgba(1, 180, 228, 0.28);
+      border-radius: var(--radius);
+    }
+
+    .genre-subsection-header {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .genre-subsection-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--accent2);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .genre-subsection.pinned-shows-section .genre-subsection-title {
+      color: var(--accent);
+    }
+
+    .genre-subsection-count {
+      color: var(--text-muted);
+      font-size: 11px;
+      font-weight: 400;
+      text-transform: none;
+      letter-spacing: 0;
+    }
+
+    .pin-genre-btn {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      font-size: 11px;
+      font-weight: 500;
+      padding: 3px 8px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      transition: border-color 0.15s, color 0.15s, background 0.15s;
+    }
+
+    .pin-genre-btn:hover {
+      border-color: var(--accent);
+      color: var(--text);
+      opacity: 1;
+    }
+
+    .pin-genre-btn.pinned {
+      background: rgba(1, 180, 228, 0.14);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .poster-shelf {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(152px, 1fr));
+      gap: 14px;
+    }
+
+    .poster-card {
+      position: relative;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      cursor: pointer;
+      transition: border-color 0.15s, transform 0.15s;
+    }
+
+    .poster-card:hover {
+      border-color: var(--accent);
+      transform: translateY(-2px);
+    }
+
+    .poster-card img {
+      width: 100%;
+      aspect-ratio: 2 / 3;
+      object-fit: cover;
+      background: var(--bg);
+      display: block;
+    }
+
+    .poster-placeholder {
+      width: 100%;
+      aspect-ratio: 2 / 3;
+      background: var(--bg);
+      color: var(--text-muted);
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 12px;
+      text-align: center;
+    }
+
+    .poster-card-actions {
+      position: absolute;
+      top: 6px;
+      left: 6px;
+      right: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      pointer-events: none;
+    }
+
+    .poster-card-pin,
+    .poster-card-remove {
+      pointer-events: auto;
+      height: 24px;
+      border-radius: 999px;
+      background: rgba(13, 13, 15, 0.85);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-size: 12px;
+      line-height: 1;
+      padding: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      opacity: 0.9;
+      transition: background 0.15s, border-color 0.15s, color 0.15s, opacity 0.15s;
+    }
+
+    .poster-card-pin {
+      width: 24px;
+      font-size: 11px;
+    }
+
+    .poster-card-pin:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+      opacity: 1;
+    }
+
+    .poster-card-pin.pinned {
+      background: rgba(1, 180, 228, 0.22);
+      border-color: var(--accent);
+      color: var(--accent);
+      opacity: 1;
+    }
+
+    .poster-card-remove {
+      width: 24px;
+      font-size: 14px;
+    }
+
+    .poster-card-remove:hover {
+      background: rgba(180, 35, 35, 0.92);
+      border-color: #ff8080;
+      color: #fff;
+      opacity: 1;
+    }
+
+    .poster-card-body {
+      padding: 8px 10px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      flex: 1;
+    }
+
+    .poster-card-title {
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.3;
+    }
+
+    .poster-card-meta {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .tmdb-inline-link {
+      color: inherit;
+      text-decoration: none;
+      border-bottom: 1px solid transparent;
+      transition: color 0.15s, border-color 0.15s;
+    }
+
+    .tmdb-inline-link:hover {
+      color: var(--accent);
+      border-bottom-color: var(--accent);
+    }
+
+    .tmdb-ext-icon {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-left: 4px;
+      font-weight: 400;
+    }
+
+    .genre-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 6px;
+    }
+
+    .genre-tag {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      color: var(--accent2);
+      border-radius: 999px;
+      padding: 1px 8px;
+      font-size: 11px;
+      line-height: 1.5;
+    }
+
+    .show-results {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-bottom: 24px;
+    }
+
+    .show-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+
+    .show-card:hover { border-color: var(--accent); background: var(--surface2); }
+
+    .show-card img {
+      width: 36px;
+      height: 54px;
+      object-fit: cover;
+      border-radius: 4px;
+      background: var(--surface2);
+      flex-shrink: 0;
+    }
+
+    .show-card .info { flex: 1; }
+    .show-card .title { font-weight: 600; }
+    .show-card .meta { color: var(--text-muted); font-size: 12px; margin-top: 2px; }
+
+    .show-header {
+      display: flex;
+      align-items: flex-start;
+      gap: 16px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      margin-bottom: 20px;
+    }
+
+    .show-header img {
+      width: 60px;
+      height: 90px;
+      object-fit: cover;
+      border-radius: 4px;
+      background: var(--surface2);
+      flex-shrink: 0;
+    }
+
+    .show-header .info { flex: 1; min-width: 0; }
+    .show-header .title { font-size: 20px; font-weight: 700; }
+    .show-header .meta { color: var(--text-muted); font-size: 13px; margin-top: 4px; }
+    .show-header .back-action { flex-shrink: 0; align-self: flex-start; }
+
+    .episode-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+      align-items: center;
+    }
+
+    .search-input-wrap {
+      position: relative;
+      flex: 1;
+      min-width: 220px;
+      display: flex;
+      align-items: center;
+    }
+
+    .search-input-wrap input {
+      width: 100%;
+      font-size: 14px;
+      padding: 9px 34px 9px 13px;
+    }
+
+    .clear-search-btn {
+      position: absolute;
+      right: 6px;
+      background: transparent;
+      border: none;
+      color: var(--text-muted);
+      font-size: 16px;
+      line-height: 1;
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      border-radius: 4px;
+      display: none;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .clear-search-btn.visible {
+      display: flex;
+    }
+
+    .clear-search-btn:hover {
+      background: var(--surface2);
+      color: var(--text);
+      opacity: 1;
+    }
+
+    .season-actions {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .episode-controls .count {
+      color: var(--text-muted);
+      font-size: 12px;
+      white-space: nowrap;
+      margin-left: auto;
+    }
+
+    .season-group { margin-bottom: 16px; }
+
+    .season-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--accent2);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 8px 4px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+      user-select: none;
+      border-radius: 4px;
+    }
+
+    .season-title:hover {
+      background: rgba(255, 255, 255, 0.02);
+    }
+
+    .season-title .chevron {
+      transition: transform 0.15s;
+      font-size: 10px;
+    }
+
+    .season-title.collapsed .chevron { transform: rotate(-90deg); }
+
+    .season-episodes { display: flex; flex-direction: column; gap: 6px; }
+    .season-episodes.hidden { display: none; }
+
+    .episode-row {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px 14px;
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      transition: border-color 0.1s, background 0.1s;
+    }
+
+    .episode-row:hover { border-color: var(--border); background: var(--surface2); }
+    .episode-row.highlight { border-color: var(--accent); }
+
+    .ep-num {
+      color: var(--text-muted);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      padding-top: 2px;
+      min-width: 52px;
+    }
+
+    .ep-still {
+      width: 104px;
+      height: 59px;
+      object-fit: cover;
+      border-radius: 4px;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+
+    .ep-still-placeholder {
+      width: 104px;
+      height: 59px;
+      border-radius: 4px;
+      background: var(--surface2);
+      border: 1px dashed var(--border);
+      color: var(--text-muted);
+      font-size: 11px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .ep-body { flex: 1; min-width: 0; }
+    .ep-title { font-weight: 500; line-height: 1.4; }
+    .ep-title em, .ep-overview em {
+      background: rgba(1, 180, 228, 0.25);
+      font-style: normal;
+      border-radius: 2px;
+      padding: 0 2px;
+    }
+
+    .ep-air { color: var(--text-muted); font-size: 12px; margin-top: 2px; }
+    .ep-overview {
+      color: var(--text-muted);
+      font-size: 12px;
+      margin-top: 6px;
+      line-height: 1.5;
+      display: none;
+    }
+    .ep-overview.visible { display: block; }
+
+    .ep-toggle {
+      background: none;
+      border: none;
+      color: var(--text-muted);
+      cursor: pointer;
+      font-size: 11px;
+      padding: 2px 0;
+      margin-top: 4px;
+      font-weight: 500;
+    }
+
+    .ep-toggle:hover { color: var(--text); opacity: 1; }
+
+    .loader {
+      text-align: center;
+      padding: 40px;
+      color: var(--text-muted);
+    }
+
+    .loader .spinner {
+      display: inline-block;
+      width: 24px;
+      height: 24px;
+      border: 2px solid var(--border);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+      margin-bottom: 8px;
+    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .error {
+      background: rgba(220, 50, 50, 0.1);
+      border: 1px solid rgba(220, 50, 50, 0.3);
+      border-radius: var(--radius);
+      padding: 12px 16px;
+      color: #ff8080;
+      margin-bottom: 16px;
+    }
+
+    .no-results {
+      text-align: center;
+      padding: 40px;
+      color: var(--text-muted);
+    }
+
+    #api-key-input { width: 260px; }
+
+    @media (max-width: 720px) {
+      header { flex-direction: column; align-items: flex-start; }
+      #api-key-input { width: 180px; }
+      .episode-controls .count { margin-left: 0; }
+      .full-bleed-history {
+        padding: 16px 16px 24px;
+      }
+      .poster-shelf {
+        display: flex;
+        overflow-x: auto;
+        scroll-snap-type: x mandatory;
+        -webkit-overflow-scrolling: touch;
+        gap: 12px;
+        padding-bottom: 8px;
+      }
+      .poster-card {
+        flex: 0 0 138px;
+        scroll-snap-align: start;
+      }
+      .poster-card:hover {
+        transform: none;
+      }
+    }
+
+    @media (max-width: 560px) {
+      .show-header { flex-wrap: wrap; }
+      .episode-row { flex-wrap: wrap; }
+      .ep-still, .ep-still-placeholder { width: 88px; height: 50px; }
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>TMDB Episode Browser</h1>
+  <div class="api-key-form">
+    <label for="api-key-input">API Key</label>
+    <input type="password" id="api-key-input" placeholder="Votre clé TMDB..." autocomplete="off" />
+    <button id="save-key-btn" class="secondary">Sauvegarder</button>
+  </div>
+</header>
+
+<div class="main">
+  <div id="error-box" class="error" role="alert" style="display:none"></div>
+
+  <div id="show-search-section">
+    <div class="search-bar">
+      <input type="text" id="show-search-input" aria-label="Rechercher une série" placeholder="Rechercher une série (ex: Breaking Bad, Lost, Severance...)" />
+      <button id="show-search-btn">Rechercher</button>
+    </div>
+    <div id="history-search" class="history-stack"></div>
+  </div>
+
+  <div id="show-results" class="show-results"></div>
+
+  <div id="episode-section" style="display:none">
+    <div id="history-episode" class="history-stack compact"></div>
+    <div id="show-header"></div>
+
+    <div class="episode-controls">
+      <div class="search-input-wrap">
+        <input type="text" id="ep-search-input" aria-label="Filtrer les épisodes" placeholder="Filtrer les épisodes (titre, numéro, résumé...)" />
+        <button type="button" id="clear-ep-search-btn" class="clear-search-btn" aria-label="Effacer la recherche" title="Effacer la recherche">×</button>
+      </div>
+      <select id="season-filter" aria-label="Filtrer par saison">
+        <option value="all">Toutes les saisons</option>
+      </select>
+      <div class="season-actions">
+        <button type="button" class="secondary" id="expand-all-btn">Tout déplier</button>
+        <button type="button" class="secondary" id="collapse-all-btn">Tout replier</button>
+      </div>
+      <span class="count" id="ep-count"></span>
+    </div>
+
+    <div id="episodes-list"></div>
+  </div>
+</div>
+
+<script>
+  const BASE = 'https://api.themoviedb.org/3';
+  const TMDB_WEB = 'https://www.themoviedb.org/tv/';
+  const POSTER_THUMB = 'https://image.tmdb.org/t/p/w92';
+  const POSTER_CARD = 'https://image.tmdb.org/t/p/w342';
+  const STILL_IMG = 'https://image.tmdb.org/t/p/w185';
+  const STORAGE_KEY = 'tmdb_api_key';
+  const COLLAPSED_STORAGE_KEY = 'tmdb_seasons_collapsed';
+  const RECENT_SEARCHES_KEY = 'tmdb_recent_searches';
+  const RECENT_SHOWS_KEY = 'tmdb_recent_shows';
+  const PINNED_GENRES_KEY = 'tmdb_pinned_genres';
+  const PINNED_SHOWS_KEY = 'tmdb_pinned_shows';
+  const MAX_RECENT_SEARCHES = 8;
+  const MAX_COMPACT_SHOWS = 8;
+  const MAX_DETAILED_SHOWS = MAX_COMPACT_SHOWS * 3; // 24
+
+  const GENRE_MAP = {
+    10759: 'Action & Aventure',
+    16: 'Animation',
+    35: 'Comédie',
+    80: 'Crime',
+    99: 'Documentaire',
+    18: 'Drame',
+    10751: 'Familial',
+    10762: 'Kids',
+    9648: 'Mystère',
+    10763: 'News',
+    10764: 'Réalité',
+    10765: 'Sci-Fi & Fantastique',
+    10766: 'Soap',
+    10767: 'Talk',
+    10768: 'Guerre & Politique',
+    37: 'Western'
+  };
+
+  const $ = id => document.getElementById(id);
+
+  let apiKey = localStorage.getItem(STORAGE_KEY) || '';
+  let seasonsCollapsedPreference = localStorage.getItem(COLLAPSED_STORAGE_KEY) === 'true';
+  let recentSearches = loadRecentSearches();
+  let recentShows = loadRecentShows();
+  let pinnedGenres = loadPinnedGenres();
+  let pinnedShows = loadPinnedShows();
+  let allEpisodes = [];
+  let currentQuery = '';
+  let selectedSeason = 'all';
+
+  if (apiKey) $('api-key-input').value = apiKey;
+
+  function tmdbShowUrl(id) {
+    return `${TMDB_WEB}${encodeURIComponent(String(id))}`;
+  }
+
+  function loadPinnedShows() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(PINNED_SHOWS_KEY) || '[]');
+      return Array.isArray(parsed)
+        ? parsed.map(Number).filter(id => Number.isInteger(id) && id > 0)
+        : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function savePinnedShows() {
+    localStorage.setItem(PINNED_SHOWS_KEY, JSON.stringify(pinnedShows));
+  }
+
+  function isShowPinned(showId) {
+    return pinnedShows.includes(Number(showId));
+  }
+
+  function togglePinShow(showId) {
+    const id = Number(showId);
+    if (!Number.isInteger(id) || id <= 0) return;
+    if (pinnedShows.includes(id)) {
+      pinnedShows = pinnedShows.filter(item => item !== id);
+    } else {
+      pinnedShows = [id, ...pinnedShows];
+    }
+    savePinnedShows();
+    renderHistoryPanels();
+  }
+
+  function loadPinnedGenres() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(PINNED_GENRES_KEY) || '[]');
+      return Array.isArray(parsed) ? parsed.filter(g => typeof g === 'string' && g.trim()) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function savePinnedGenres() {
+    localStorage.setItem(PINNED_GENRES_KEY, JSON.stringify(pinnedGenres));
+  }
+
+  function togglePinGenre(genre) {
+    if (!genre || genre === 'Autres') return;
+    if (pinnedGenres.includes(genre)) {
+      pinnedGenres = pinnedGenres.filter(g => g !== genre);
+    } else {
+      pinnedGenres = [...pinnedGenres, genre];
+    }
+    savePinnedGenres();
+    renderHistoryPanels();
+  }
+
+  function loadRecentSearches() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(RECENT_SEARCHES_KEY) || '[]');
+      return Array.isArray(parsed) ? parsed.filter(item => typeof item === 'string' && item.trim()) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveRecentSearches() {
+    localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(recentSearches));
+  }
+
+  function addRecentSearch(term) {
+    const clean = term.trim();
+    if (!clean) return;
+    recentSearches = [
+      clean,
+      ...recentSearches.filter(item => item.toLowerCase() !== clean.toLowerCase())
+    ].slice(0, MAX_RECENT_SEARCHES);
+    saveRecentSearches();
+    renderHistoryPanels();
+  }
+
+  function removeRecentSearch(term) {
+    recentSearches = recentSearches.filter(item => item !== term);
+    saveRecentSearches();
+    renderHistoryPanels();
+  }
+
+  function clearAllRecentSearches() {
+    recentSearches = [];
+    saveRecentSearches();
+    renderHistoryPanels();
+  }
+
+  function normalizeGenres(show) {
+    if (Array.isArray(show?.genres) && show.genres.length) {
+      return show.genres
+        .map(g => (typeof g === 'string' ? g.trim() : (g?.name || '').trim()))
+        .filter(Boolean);
+    }
+    if (Array.isArray(show?.genre_ids) && show.genre_ids.length) {
+      return show.genre_ids
+        .map(id => GENRE_MAP[id])
+        .filter(Boolean);
+    }
+    return [];
+  }
+
+  function loadRecentShows() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(RECENT_SHOWS_KEY) || '[]');
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .filter(item => item && typeof item.id === 'number' && typeof item.name === 'string' && item.name.trim())
+        .map(item => ({
+          id: item.id,
+          name: item.name.trim(),
+          year: item.year || '',
+          rating: typeof item.rating === 'number' ? item.rating : 0,
+          posterPath: typeof item.posterPath === 'string' ? item.posterPath : '',
+          genres: Array.isArray(item.genres) ? item.genres.filter(Boolean) : []
+        }))
+        .slice(0, MAX_DETAILED_SHOWS);
+    } catch {
+      return [];
+    }
+  }
+
+  function saveRecentShows() {
+    localStorage.setItem(RECENT_SHOWS_KEY, JSON.stringify(recentShows.slice(0, MAX_DETAILED_SHOWS)));
+  }
+
+  function addRecentShow(show) {
+    if (!show || typeof show.id !== 'number') return;
+    const existing = recentShows.find(item => item.id === show.id);
+    const freshGenres = normalizeGenres(show);
+    const mergedGenres = freshGenres.length ? freshGenres : (existing?.genres || []);
+    const year = show.first_air_date ? show.first_air_date.slice(0, 4) : (show.year || existing?.year || '');
+    const rating = typeof show.vote_average === 'number' && show.vote_average > 0
+      ? show.vote_average
+      : (typeof show.rating === 'number' ? show.rating : (existing?.rating || 0));
+    const posterPath = show.poster_path || show.posterPath || existing?.posterPath || '';
+
+    const entry = {
+      id: show.id,
+      name: (show.name || existing?.name || 'Série sans titre').trim(),
+      year,
+      rating,
+      posterPath,
+      genres: mergedGenres
+    };
+
+    recentShows = [
+      entry,
+      ...recentShows.filter(item => item.id !== entry.id)
+    ].slice(0, MAX_DETAILED_SHOWS);
+    saveRecentShows();
+    renderHistoryPanels();
+  }
+
+  function removeRecentShow(id) {
+    recentShows = recentShows.filter(item => item.id !== id);
+    pinnedShows = pinnedShows.filter(item => item !== id);
+    savePinnedShows();
+    saveRecentShows();
+    renderHistoryPanels();
+  }
+
+  function clearAllRecentShows() {
+    recentShows = [];
+    pinnedShows = [];
+    savePinnedShows();
+    saveRecentShows();
+    renderHistoryPanels();
+  }
+
+  function buildExclusiveGenreSections(shows, pinnedShowIdsSet) {
+    const allGenreNames = new Set();
+    shows.forEach(show => {
+      const genres = (show.genres && show.genres.length) ? show.genres : ['Autres'];
+      genres.forEach(g => allGenreNames.add(g));
+    });
+
+    const sortedGenres = Array.from(allGenreNames).sort((a, b) => {
+      if (a === 'Autres') return 1;
+      if (b === 'Autres') return -1;
+
+      const pinA = pinnedGenres.indexOf(a);
+      const pinB = pinnedGenres.indexOf(b);
+
+      if (pinA !== -1 && pinB !== -1) return pinA - pinB;
+      if (pinA !== -1) return -1;
+      if (pinB !== -1) return 1;
+
+      return a.localeCompare(b, 'fr');
+    });
+
+    // Une émission épinglée n'apparaît nulle part ailleurs.
+    // Une émission non épinglée appartenant à un genre épinglé n'apparaît que dans ce(s) genre(s) épinglé(s),
+    // jamais dans les sections de genres non épinglés.
+    const pinnedGenreNames = new Set(sortedGenres.filter(g => g !== 'Autres' && pinnedGenres.includes(g)));
+    const claimedByPinnedGenreIds = new Set();
+
+    const sections = [];
+
+    sortedGenres.forEach(genre => {
+      const isPinnedGenre = genre !== 'Autres' && pinnedGenreNames.has(genre);
+      const matchingShows = shows.filter(show => {
+        if (pinnedShowIdsSet.has(show.id)) return false;
+        const showGenres = (show.genres && show.genres.length) ? show.genres : ['Autres'];
+        if (!showGenres.includes(genre)) return false;
+
+        if (isPinnedGenre) {
+          return true;
+        }
+        return !claimedByPinnedGenreIds.has(show.id);
+      });
+
+      if (isPinnedGenre) {
+        matchingShows.forEach(s => claimedByPinnedGenreIds.add(s.id));
+      }
+
+      if (matchingShows.length > 0) {
+        sections.push({
+          genre,
+          shows: matchingShows,
+          isPinnedGenre
+        });
+      }
+    });
+
+    return sections;
+  }
+
+  function isOnCleanHomeView() {
+    const onSearchSection = $('episode-section').style.display === 'none';
+    const hasSearchText = $('show-search-input').value.trim().length > 0;
+    const hasResultsRendered = $('show-results').innerHTML.trim().length > 0;
+    return onSearchSection && !hasSearchText && !hasResultsRendered;
+  }
+
+  function renderCompactHistoryInto(container) {
+    const searchesHtml = recentSearches.length ? `
+      <div class="recent-searches">
+        <span class="recent-label">Recherches récentes :</span>
+        ${recentSearches.map(term => `
+          <span class="recent-chip">
+            <button type="button" class="recent-chip-query" data-query="${esc(term)}">${esc(term)}</button>
+            <button type="button" class="recent-chip-remove" data-remove-query="${esc(term)}" aria-label="Supprimer ${esc(term)} de l'historique" title="Supprimer">×</button>
+          </span>
+        `).join('')}
+        <button type="button" class="recent-clear-all" data-clear="searches">Tout effacer</button>
+      </div>
+    ` : '';
+
+    const compactShows = recentShows.slice(0, MAX_COMPACT_SHOWS);
+    const showsHtml = compactShows.length ? `
+      <div class="recent-searches">
+        <span class="recent-label">Émissions récentes :</span>
+        ${compactShows.map(show => `
+          <span class="recent-chip show-chip">
+            <button type="button" class="recent-chip-query" data-show-id="${show.id}">
+              ${isShowPinned(show.id) ? '📌 ' : ''}${esc(show.name)}${show.year ? ` <span class="recent-chip-meta">(${esc(show.year)})</span>` : ''}
+            </button>
+            <button type="button" class="recent-chip-remove" data-remove-show="${show.id}" aria-label="Supprimer ${esc(show.name)} des émissions récentes" title="Supprimer">×</button>
+          </span>
+        `).join('')}
+        <button type="button" class="recent-clear-all" data-clear="shows">Tout effacer</button>
+      </div>
+    ` : '';
+
+    if (!searchesHtml && !showsHtml) {
+      container.innerHTML = '';
+      container.style.display = 'none';
+      return;
+    }
+
+    container.style.display = 'flex';
+    container.innerHTML = searchesHtml + showsHtml;
+  }
+
+  function renderPosterCard(show) {
+    const metaParts = [];
+    if (show.year) metaParts.push(esc(show.year));
+    if (show.rating > 0) metaParts.push(`★ ${show.rating.toFixed(1)}`);
+    const pinned = isShowPinned(show.id);
+
+    const posterHtml = show.posterPath
+      ? `<img src="${POSTER_CARD + show.posterPath}" alt="Affiche de ${esc(show.name)}" loading="lazy" onerror="this.outerHTML='<div class=&quot;poster-placeholder&quot;>${esc(show.name)}</div>'" />`
+      : `<div class="poster-placeholder">${esc(show.name)}</div>`;
+
+    return `
+      <div class="poster-card" data-show-id="${show.id}">
+        <div class="poster-card-actions">
+          <button type="button" class="poster-card-pin${pinned ? ' pinned' : ''}" data-pin-show="${show.id}" aria-pressed="${pinned}" aria-label="${pinned ? 'Désépingler' : 'Épingler'} ${esc(show.name)}" title="${pinned ? 'Désépingler cette émission' : 'Épingler cette émission'}">📌</button>
+          <button type="button" class="poster-card-remove" data-remove-show="${show.id}" aria-label="Supprimer ${esc(show.name)} de l'historique" title="Supprimer">×</button>
+        </div>
+        ${posterHtml}
+        <div class="poster-card-body">
+          <div class="poster-card-title">
+            <a class="tmdb-inline-link" href="${tmdbShowUrl(show.id)}" target="_blank" rel="noopener noreferrer">
+              ${esc(show.name)}<span class="tmdb-ext-icon" aria-hidden="true">↗</span>
+            </a>
+          </div>
+          ${metaParts.length ? `<div class="poster-card-meta">${metaParts.join(' · ')}</div>` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderDetailedHomeHistory(container) {
+    const searchesHtml = recentSearches.length ? `
+      <div class="recent-searches">
+        <span class="recent-label">Recherches récentes :</span>
+        ${recentSearches.map(term => `
+          <span class="recent-chip">
+            <button type="button" class="recent-chip-query" data-query="${esc(term)}">${esc(term)}</button>
+            <button type="button" class="recent-chip-remove" data-remove-query="${esc(term)}" aria-label="Supprimer ${esc(term)} de l'historique" title="Supprimer">×</button>
+          </span>
+        `).join('')}
+        <button type="button" class="recent-clear-all" data-clear="searches">Tout effacer</button>
+      </div>
+    ` : '';
+
+    if (!recentShows.length) {
+      if (!searchesHtml) {
+        container.innerHTML = '';
+        container.style.display = 'none';
+        return;
+      }
+      container.style.display = 'flex';
+      container.innerHTML = searchesHtml;
+      return;
+    }
+
+    const pinnedShowItems = pinnedShows
+      .map(id => recentShows.find(show => show.id === id))
+      .filter(Boolean);
+    const pinnedShowIdsSet = new Set(pinnedShowItems.map(s => s.id));
+
+    const pinnedSectionHtml = pinnedShowItems.length ? `
+      <div class="genre-subsection pinned-shows-section">
+        <div class="genre-subsection-header">
+          <div class="genre-subsection-title">
+            <span>📌 Épinglés</span>
+            <span class="genre-subsection-count">(${pinnedShowItems.length})</span>
+          </div>
+        </div>
+        <div class="poster-shelf">
+          ${pinnedShowItems.map(renderPosterCard).join('')}
+        </div>
+      </div>
+    ` : '';
+
+    const exclusiveGenreSections = buildExclusiveGenreSections(recentShows, pinnedShowIdsSet);
+
+    container.style.display = 'flex';
+    container.innerHTML = `
+      ${searchesHtml}
+      <section class="full-bleed-history" aria-label="Historique des émissions consultées par genre">
+        <div class="full-bleed-history-header">
+          <div class="full-bleed-history-title">Émissions consultées récemment (${recentShows.length} / ${MAX_DETAILED_SHOWS})</div>
+          <button type="button" class="recent-clear-all" data-clear="shows">Tout effacer</button>
+        </div>
+        <div class="genre-sections">
+          ${pinnedSectionHtml}
+          ${exclusiveGenreSections.map(({ genre, shows, isPinnedGenre }) => {
+            const canPin = genre !== 'Autres';
+            const pinBtnHtml = canPin
+              ? `<button type="button" class="pin-genre-btn${isPinnedGenre ? ' pinned' : ''}" data-pin-genre="${esc(genre)}" aria-pressed="${isPinnedGenre}" title="${isPinnedGenre ? 'Désépingler ce genre' : 'Épingler ce genre en premier'}">${isPinnedGenre ? '📌 Épinglé' : '📌 Épingler'}</button>`
+              : '';
+
+            return `
+              <div class="genre-subsection">
+                <div class="genre-subsection-header">
+                  <div class="genre-subsection-title">
+                    <span>${esc(genre)}</span>
+                    <span class="genre-subsection-count">(${shows.length})</span>
+                  </div>
+                  ${pinBtnHtml}
+                </div>
+                <div class="poster-shelf">
+                  ${shows.map(renderPosterCard).join('')}
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </section>
+    `;
+  }
+
+  function bindHistoryEvents(container) {
+    container.querySelectorAll('.poster-card-pin[data-pin-show]').forEach(btn => {
+      btn.addEventListener('click', e => {
+        e.stopPropagation();
+        const showId = Number(btn.dataset.pinShow);
+        if (!Number.isNaN(showId)) togglePinShow(showId);
+      });
+    });
+
+    container.querySelectorAll('.pin-genre-btn[data-pin-genre]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const genre = btn.dataset.pinGenre || '';
+        if (genre) togglePinGenre(genre);
+      });
+    });
+
+    container.querySelectorAll('.recent-chip-query[data-query]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const term = btn.dataset.query || '';
+        $('show-search-input').value = term;
+        if ($('episode-section').style.display !== 'none') {
+          goBackToShowSearch(false);
+        }
+        runShowSearch(term);
+      });
+    });
+
+    container.querySelectorAll('[data-show-id]').forEach(el => {
+      if (el.classList.contains('poster-card')) {
+        makeAccessibleButton(el, () => {
+          const showId = Number(el.dataset.showId);
+          if (!Number.isNaN(showId) && showId > 0) {
+            if (!apiKey) {
+              showError('Entrez votre clé API TMDB d\'abord.');
+              return;
+            }
+            loadShow(showId);
+          }
+        });
+      } else if (el.classList.contains('recent-chip-query')) {
+        el.addEventListener('click', () => {
+          const showId = Number(el.dataset.showId);
+          if (!Number.isNaN(showId) && showId > 0) {
+            if (!apiKey) {
+              showError('Entrez votre clé API TMDB d\'abord.');
+              return;
+            }
+            if ($('episode-section').style.display !== 'none') {
+              $('episode-section').style.display = 'none';
+              $('show-search-section').style.display = '';
+            }
+            loadShow(showId);
+          }
+        });
+      }
+    });
+
+    container.querySelectorAll('.tmdb-inline-link').forEach(link => {
+      link.addEventListener('click', e => {
+        e.stopPropagation();
+      });
+      link.addEventListener('keydown', e => {
+        e.stopPropagation();
+      });
+    });
+
+    container.querySelectorAll('.recent-chip-remove[data-remove-query]').forEach(btn => {
+      btn.addEventListener('click', e => {
+        e.stopPropagation();
+        removeRecentSearch(btn.dataset.removeQuery || '');
+      });
+    });
+
+    container.querySelectorAll('[data-remove-show]').forEach(btn => {
+      btn.addEventListener('click', e => {
+        e.stopPropagation();
+        const showId = Number(btn.dataset.removeShow);
+        if (!Number.isNaN(showId)) removeRecentShow(showId);
+      });
+    });
+
+    container.querySelectorAll('.recent-clear-all[data-clear="searches"]').forEach(btn => {
+      btn.addEventListener('click', clearAllRecentSearches);
+    });
+
+    container.querySelectorAll('.recent-clear-all[data-clear="shows"]').forEach(btn => {
+      btn.addEventListener('click', clearAllRecentShows);
+    });
+  }
+
+  function renderHistoryPanels() {
+    const searchContainer = $('history-search');
+    const episodeContainer = $('history-episode');
+
+    if (searchContainer) {
+      if (isOnCleanHomeView()) {
+        renderDetailedHomeHistory(searchContainer);
+      } else {
+        renderCompactHistoryInto(searchContainer);
+      }
+      if (searchContainer.style.display !== 'none') {
+        bindHistoryEvents(searchContainer);
+      }
+    }
+
+    if (episodeContainer) {
+      renderCompactHistoryInto(episodeContainer);
+      if (episodeContainer.style.display !== 'none') {
+        bindHistoryEvents(episodeContainer);
+      }
+    }
+  }
+
+  function updateCollapseButtonsState() {
+    $('expand-all-btn').classList.toggle('active-state', !seasonsCollapsedPreference);
+    $('collapse-all-btn').classList.toggle('active-state', seasonsCollapsedPreference);
+  }
+
+  function setSeasonsCollapsedPreference(collapsed) {
+    seasonsCollapsedPreference = Boolean(collapsed);
+    localStorage.setItem(COLLAPSED_STORAGE_KEY, String(seasonsCollapsedPreference));
+    updateCollapseButtonsState();
+  }
+
+  $('save-key-btn').onclick = () => {
+    apiKey = $('api-key-input').value.trim();
+    localStorage.setItem(STORAGE_KEY, apiKey);
+    showError('');
+    $('save-key-btn').textContent = '✓ Sauvegardé';
+    setTimeout(() => $('save-key-btn').textContent = 'Sauvegarder', 1500);
+  };
+
+  function showError(msg) {
+    const box = $('error-box');
+    if (msg) { box.textContent = msg; box.style.display = ''; }
+    else box.style.display = 'none';
+  }
+
+  function makeAccessibleButton(el, onActivate) {
+    el.setAttribute('role', 'button');
+    el.setAttribute('tabindex', '0');
+    el.addEventListener('click', onActivate);
+    el.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        onActivate(e);
+      }
+    });
+  }
+
+  function updateClearButtonVisibility() {
+    const hasText = $('ep-search-input').value.length > 0;
+    $('clear-ep-search-btn').classList.toggle('visible', hasText);
+  }
+
+  function goBackToShowSearch(focusInput = true) {
+    $('episode-section').style.display = 'none';
+    $('show-search-section').style.display = '';
+    $('show-results').innerHTML = '';
+    $('show-search-input').value = '';
+    allEpisodes = [];
+    selectedSeason = 'all';
+    currentQuery = '';
+    renderHistoryPanels();
+    if (focusInput) {
+      $('show-search-input').focus();
+    }
+  }
+
+  async function tmdb(path, params = {}) {
+    const url = new URL(BASE + path);
+    url.searchParams.set('api_key', apiKey);
+    url.searchParams.set('language', 'fr-FR');
+    for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(`TMDB ${r.status}: ${r.statusText}`);
+    return r.json();
+  }
+
+  async function runShowSearch(rawQuery) {
+    const q = (rawQuery || '').trim();
+    if (!q) {
+      $('show-results').innerHTML = '';
+      renderHistoryPanels();
+      return;
+    }
+    if (!apiKey) { showError('Entrez votre clé API TMDB d\'abord.'); return; }
+    showError('');
+    addRecentSearch(q);
+    $('show-results').innerHTML = '<div class="loader"><div class="spinner"></div><br>Recherche...</div>';
+    renderHistoryPanels();
+    try {
+      const data = await tmdb('/search/tv', { query: q });
+      const results = data.results || [];
+      if (results.length === 1) {
+        await loadShow(results[0].id, results[0]);
+        return;
+      }
+      renderShowResults(results);
+      renderHistoryPanels();
+    } catch (e) {
+      showError(e.message);
+      $('show-results').innerHTML = '';
+      renderHistoryPanels();
+    }
+  }
+
+  $('show-search-input').addEventListener('input', () => {
+    if (!$('show-search-input').value.trim() && !$('show-results').innerHTML.trim()) {
+      renderHistoryPanels();
+    }
+  });
+
+  $('show-search-input').onkeydown = e => { if (e.key === 'Enter') $('show-search-btn').click(); };
+  $('show-search-btn').onclick = () => runShowSearch($('show-search-input').value);
+
+  function renderShowResults(shows) {
+    if (!shows.length) {
+      $('show-results').innerHTML = '<div class="no-results">Aucune série trouvée.</div>';
+      return;
+    }
+
+    $('show-results').innerHTML = shows.slice(0, 8).map(s => {
+      const title = s.name || 'Série sans titre';
+      const genres = normalizeGenres(s);
+      const posterHtml = s.poster_path
+        ? `<img src="${POSTER_THUMB + s.poster_path}" alt="Affiche de ${esc(title)}" onerror="this.style.background='var(--surface2)';this.removeAttribute('src')" />`
+        : `<img alt="" aria-hidden="true" />`;
+
+      return `
+        <div class="show-card" data-id="${s.id}">
+          ${posterHtml}
+          <div class="info">
+            <div class="title">
+              <a class="tmdb-inline-link" href="${tmdbShowUrl(s.id)}" target="_blank" rel="noopener noreferrer">
+                ${esc(title)}<span class="tmdb-ext-icon" aria-hidden="true">↗</span>
+              </a>
+            </div>
+            <div class="meta">${s.first_air_date ? s.first_air_date.slice(0, 4) : '?'} · ${s.number_of_seasons ? s.number_of_seasons + ' saisons' : ''} · ★ ${s.vote_average ? s.vote_average.toFixed(1) : '?'}</div>
+            ${genres.length ? `<div class="genre-tags">${genres.map(g => `<span class="genre-tag">${esc(g)}</span>`).join('')}</div>` : ''}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    document.querySelectorAll('.show-card').forEach(card => {
+      const id = +card.dataset.id;
+      const found = shows.find(item => item.id === id);
+      makeAccessibleButton(card, () => loadShow(id, found));
+    });
+
+    document.querySelectorAll('.show-card .tmdb-inline-link').forEach(link => {
+      link.addEventListener('click', e => e.stopPropagation());
+      link.addEventListener('keydown', e => e.stopPropagation());
+    });
+  }
+
+  async function loadShow(id, previewShow = null) {
+    showError('');
+    if (previewShow) {
+      addRecentShow(previewShow);
+    }
+    $('show-results').innerHTML = '<div class="loader"><div class="spinner"></div><br>Chargement des épisodes...</div>';
+    renderHistoryPanels();
+    try {
+      const show = await tmdb(`/tv/${id}`);
+      addRecentShow(show);
+      const seasons = (show.seasons || []).filter(s => s.season_number > 0);
+
+      const seasonData = await Promise.all(
+        seasons.map(s => tmdb(`/tv/${id}/season/${s.season_number}`).catch(() => null))
+      );
+
+      allEpisodes = [];
+      seasonData.forEach(season => {
+        if (!season || !season.episodes) return;
+        season.episodes.forEach(ep => {
+          allEpisodes.push({
+            s: season.season_number,
+            e: ep.episode_number,
+            title: ep.name || '',
+            overview: ep.overview || '',
+            air: ep.air_date || '',
+            rating: ep.vote_average || 0,
+            votes: ep.vote_count || 0,
+            still: ep.still_path || '',
+          });
+        });
+      });
+
+      populateSeasonFilter(seasons);
+      renderShowHeader(show);
+      $('show-results').innerHTML = '';
+      $('show-search-section').style.display = 'none';
+      $('episode-section').style.display = '';
+      renderHistoryPanels();
+      $('ep-search-input').value = '';
+      updateClearButtonVisibility();
+      currentQuery = '';
+      selectedSeason = 'all';
+      updateCollapseButtonsState();
+      renderEpisodes();
+    } catch (e) {
+      showError(e.message);
+      $('show-results').innerHTML = '';
+      renderHistoryPanels();
+    }
+  }
+
+  function populateSeasonFilter(seasons) {
+    const select = $('season-filter');
+    select.innerHTML = `<option value="all">Toutes les saisons (${seasons.length})</option>` +
+      seasons.map(s => `<option value="${s.season_number}">Saison ${s.season_number}</option>`).join('');
+    select.value = 'all';
+  }
+
+  function renderShowHeader(show) {
+    const title = show.name || 'Série';
+    const genres = normalizeGenres(show);
+    const posterHtml = show.poster_path
+      ? `<img src="${POSTER_THUMB + show.poster_path}" alt="Affiche de ${esc(title)}" onerror="this.style.display='none'" />`
+      : '';
+
+    $('show-header').innerHTML = `
+      <div class="show-header">
+        ${posterHtml}
+        <div class="info">
+          <div class="title">
+            <a class="tmdb-inline-link" href="${tmdbShowUrl(show.id)}" target="_blank" rel="noopener noreferrer">
+              ${esc(title)}<span class="tmdb-ext-icon" aria-hidden="true">↗</span>
+            </a>
+          </div>
+          <div class="meta">${show.first_air_date ? show.first_air_date.slice(0, 4) : ''} · ${allEpisodes.length} épisodes · ★ ${show.vote_average ? show.vote_average.toFixed(1) : '?'}</div>
+          ${genres.length ? `<div class="genre-tags">${genres.map(g => `<span class="genre-tag">${esc(g)}</span>`).join('')}</div>` : ''}
+          ${show.overview ? `<div class="meta" style="margin-top:8px;line-height:1.5">${esc(show.overview.slice(0, 200))}${show.overview.length > 200 ? '…' : ''}</div>` : ''}
+        </div>
+        <button type="button" class="secondary back-action" id="back-btn">← Retour</button>
+      </div>
+    `;
+
+    $('back-btn').onclick = () => goBackToShowSearch(true);
+  }
+
+  $('season-filter').onchange = e => {
+    selectedSeason = e.target.value;
+    renderEpisodes();
+  };
+
+  function applyCollapseStateToDom(collapsed) {
+    document.querySelectorAll('.season-group').forEach(group => {
+      const title = group.querySelector('.season-title');
+      const eps = group.querySelector('.season-episodes');
+      if (!title || !eps) return;
+      eps.classList.toggle('hidden', collapsed);
+      title.classList.toggle('collapsed', collapsed);
+      title.setAttribute('aria-expanded', String(!collapsed));
+    });
+  }
+
+  $('expand-all-btn').onclick = () => {
+    setSeasonsCollapsedPreference(false);
+    applyCollapseStateToDom(false);
+  };
+
+  $('collapse-all-btn').onclick = () => {
+    setSeasonsCollapsedPreference(true);
+    applyCollapseStateToDom(true);
+  };
+
+  let debounceTimer;
+  $('ep-search-input').oninput = () => {
+    updateClearButtonVisibility();
+    clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => {
+      currentQuery = $('ep-search-input').value.trim().toLowerCase();
+      renderEpisodes();
+    }, 120);
+  };
+
+  $('clear-ep-search-btn').onclick = () => {
+    clearTimeout(debounceTimer);
+    $('ep-search-input').value = '';
+    currentQuery = '';
+    updateClearButtonVisibility();
+    renderEpisodes();
+    $('ep-search-input').focus();
+  };
+
+  function highlight(text, query) {
+    if (!query) return esc(text);
+    const escaped = esc(text);
+    const re = new RegExp('(' + escRe(query) + ')', 'gi');
+    return escaped.replace(re, '<em>$1</em>');
+  }
+
+  function renderEpisodes() {
+    const query = currentQuery;
+    const list = $('episodes-list');
+    const groups = {};
+
+    const seasonScopedEpisodes = selectedSeason === 'all'
+      ? allEpisodes
+      : allEpisodes.filter(ep => String(ep.s) === String(selectedSeason));
+
+    let matched = 0;
+    seasonScopedEpisodes.forEach(ep => {
+      const matchable = `S${ep.s}E${ep.e} ${ep.title} ${ep.overview}`.toLowerCase();
+      const numMatch = query && /^s?\d+e\d+/i.test(query)
+        ? `s${ep.s}e${ep.e}`.includes(query.replace(/\s/g, ''))
+        : false;
+
+      if (query && !matchable.includes(query) && !numMatch) return;
+      matched++;
+      if (!groups[ep.s]) groups[ep.s] = [];
+      groups[ep.s].push(ep);
+    });
+
+    const scopeLabel = selectedSeason === 'all'
+      ? `${allEpisodes.length} épisodes`
+      : `${seasonScopedEpisodes.length} épisodes (Saison ${selectedSeason})`;
+
+    $('ep-count').textContent = query
+      ? `${matched} résultat${matched !== 1 ? 's' : ''} sur ${scopeLabel}`
+      : scopeLabel;
+
+    if (!matched) {
+      list.innerHTML = '<div class="no-results">Aucun épisode ne correspond à cette recherche.</div>';
+      return;
+    }
+
+    const shouldExpand = query !== '' || selectedSeason !== 'all' || !seasonsCollapsedPreference;
+
+    list.innerHTML = Object.entries(groups).map(([s, eps]) => `
+      <div class="season-group">
+        <div class="season-title${shouldExpand ? '' : ' collapsed'}" data-season="${s}" aria-expanded="${shouldExpand}">
+          <span>Saison ${s} <span style="color:var(--text-muted);font-weight:400">(${eps.length} épisode${eps.length > 1 ? 's' : ''})</span></span>
+          <span class="chevron" aria-hidden="true">▼</span>
+        </div>
+        <div class="season-episodes${shouldExpand ? '' : ' hidden'}">
+          ${eps.map(ep => {
+            const code = `S${String(ep.s).padStart(2, '0')}E${String(ep.e).padStart(2, '0')}`;
+            const epTitle = ep.title || `Épisode ${ep.e}`;
+            const titleMatches = Boolean(query && ep.title.toLowerCase().includes(query));
+            const overviewMatches = Boolean(query && ep.overview && ep.overview.toLowerCase().includes(query));
+            const isHighlighted = titleMatches || overviewMatches;
+            const stillHtml = ep.still
+              ? `<img class="ep-still" src="${STILL_IMG + ep.still}" alt="Aperçu de ${code} - ${esc(epTitle)}" onerror="this.outerHTML='<div class=&quot;ep-still-placeholder&quot; aria-hidden=&quot;true&quot;>Pas d\\'image</div>'" />`
+              : `<div class="ep-still-placeholder" aria-hidden="true">Pas d'image</div>`;
+
+            return `
+              <div class="episode-row${isHighlighted ? ' highlight' : ''}">
+                <div class="ep-num">${code}</div>
+                ${stillHtml}
+                <div class="ep-body">
+                  <div class="ep-title">${highlight(epTitle, query)}</div>
+                  <div class="ep-air">${ep.air ? formatDate(ep.air) : 'Date inconnue'}${ep.rating > 0 ? ` · ★ ${ep.rating.toFixed(1)} (${ep.votes})` : ''}</div>
+                  ${ep.overview ? `
+                    <button type="button" class="ep-toggle" aria-expanded="${overviewMatches}">Résumé ${overviewMatches ? '▴' : '▾'}</button>
+                    <div class="ep-overview${overviewMatches ? ' visible' : ''}">${highlight(ep.overview, query)}</div>
+                  ` : ''}
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `).join('');
+
+    document.querySelectorAll('.season-title').forEach(t => {
+      makeAccessibleButton(t, () => {
+        const eps = t.nextElementSibling;
+        const collapsed = eps.classList.toggle('hidden');
+        t.classList.toggle('collapsed', collapsed);
+        t.setAttribute('aria-expanded', String(!collapsed));
+      });
+    });
+
+    document.querySelectorAll('.ep-toggle').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const ov = btn.nextElementSibling;
+        const visible = ov.classList.toggle('visible');
+        btn.setAttribute('aria-expanded', String(visible));
+        btn.textContent = visible ? 'Résumé ▴' : 'Résumé ▾';
+      });
+    });
+  }
+
+  function formatDate(d) {
+    if (!d) return '';
+    const [y, m, day] = d.split('-');
+    const months = ['jan', 'fév', 'mar', 'avr', 'mai', 'juin', 'juil', 'août', 'sep', 'oct', 'nov', 'déc'];
+    return `${+day} ${months[+m - 1]} ${y}`;
+  }
+
+  function esc(s) {
+    return String(s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function escRe(s) {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  updateCollapseButtonsState();
+  renderHistoryPanels();
+</script>
+</body>
+</html>

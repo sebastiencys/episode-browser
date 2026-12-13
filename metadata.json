@@ -1,0 +1,6 @@
+{
+  "name": "TMDB Episode Browser",
+  "description": "Explorateur d'épisodes de séries TMDB avec identification claire des épisodes finaux de saison et de série.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
