@@ -7,21 +7,31 @@ import {
   tmdbSeasonUrl,
   tvdbSeriesUrl,
 } from '../services/tmdbApi';
-import type { ClassifiedEpisode, EpisodeSource, FinaleKind } from '../types/tmdb';
+import type {
+  ClassifiedEpisode,
+  EpisodeSource,
+  FinaleKind,
+  TitleLanguage,
+} from '../types/tmdb';
 import {
   episodeMatchesDate,
-  formatDisplayEnglishTitle,
+  formatDisplaySecondaryTitle,
   formatFrenchDate,
   splitHighlightSegments,
 } from '../utils/episodeSearch';
 import { getFinaleLabel } from '../utils/finaleDetector';
+import {
+  DEFAULT_PRIMARY_LANGUAGE,
+  getBaseLanguageCode,
+  getLanguageMeta,
+} from '../utils/localeLanguages';
 
 interface EpisodeListProps {
   showId: number;
   activeSource: EpisodeSource;
   tvdbId?: number | null;
   imdbId?: string | null;
-  includeEnglishTitles?: boolean;
+  providerPrimaryLanguage?: TitleLanguage;
   groupedBySeason: Array<{ season: number; episodes: ClassifiedEpisode[] }>;
   query: string;
   forceExpandAll: boolean;
@@ -184,7 +194,7 @@ function EpisodeRow({
   activeSource,
   tvdbId,
   imdbId,
-  includeEnglishTitles,
+  providerPrimaryLanguage,
   ep,
   query,
 }: {
@@ -192,21 +202,24 @@ function EpisodeRow({
   activeSource: EpisodeSource;
   tvdbId?: number | null;
   imdbId?: string | null;
-  includeEnglishTitles: boolean;
+  providerPrimaryLanguage: TitleLanguage;
   ep: ClassifiedEpisode;
   query: string;
 }) {
   const epTitle = ep.title || `Épisode ${ep.e}`;
-  const englishSubtitle = includeEnglishTitles
-    ? formatDisplayEnglishTitle(epTitle, ep.englishTitle, ep.language)
-    : null;
+  const secondarySubtitle = formatDisplaySecondaryTitle(
+    epTitle,
+    ep.secondaryTitle,
+    ep.language,
+    ep.secondaryLanguage
+  );
   const overviewMatches = Boolean(
     query && ep.overview && ep.overview.toLowerCase().includes(query.toLowerCase())
   );
   const titleMatches = Boolean(
     query &&
       ((ep.title && ep.title.toLowerCase().includes(query.toLowerCase())) ||
-        (englishSubtitle && englishSubtitle.toLowerCase().includes(query.toLowerCase())))
+        (secondarySubtitle && secondarySubtitle.toLowerCase().includes(query.toLowerCase())))
   );
   const dateMatches = Boolean(query && episodeMatchesDate(ep.air, query));
 
@@ -220,11 +233,11 @@ function EpisodeRow({
 
   const formattedAir = formatFrenchDate(ep.air);
   const epLink = getEpisodeLink(activeSource, showId, ep, tvdbId, imdbId);
-  const langBadge = ep.language
-    ? englishSubtitle
-      ? `${ep.language.toUpperCase()} + EN`
-      : ep.language.toUpperCase()
-    : '';
+  const hasFallbackLanguage = Boolean(
+    ep.language &&
+      getBaseLanguageCode(ep.language) !== getBaseLanguageCode(providerPrimaryLanguage)
+  );
+  const fallbackMeta = hasFallbackLanguage ? getLanguageMeta(ep.language) : null;
 
   const rowSurfaceClass =
     ep.finaleKind === 'series_finale'
@@ -269,10 +282,10 @@ function EpisodeRow({
           <div className="flex flex-wrap items-center gap-2 min-w-0">
             <h4 className="text-sm font-semibold text-[#f1f2f7] leading-snug">
               <HighlightedText text={epTitle} query={query} />
-              {englishSubtitle && (
+              {secondarySubtitle && (
                 <span className="text-[#9ca0b5] font-normal">
                   {' '}
-                  (<HighlightedText text={englishSubtitle} query={query} />)
+                  (<HighlightedText text={secondarySubtitle} query={query} />)
                 </span>
               )}
             </h4>
@@ -286,20 +299,28 @@ function EpisodeRow({
             )}
           </div>
 
-          <a
-            href={epLink.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label={`Voir ${ep.code} sur ${epLink.label}`}
-            title={`Ouvrir ${ep.code} sur ${epLink.label}`}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium text-[#6d7088] hover:text-[#01b4e4] hover:bg-[#1f222d] border border-transparent hover:border-[#2c3142] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#01b4e4]/70 transition-colors whitespace-nowrap shrink-0"
-          >
-            <span>
-              {epLink.label}
-              {langBadge ? ` (${langBadge})` : ''}
-            </span>
-            <ExternalLink className="w-3 h-3" aria-hidden="true" />
-          </a>
+          <div className="inline-flex items-center gap-1.5 shrink-0">
+            {fallbackMeta && (
+              <span
+                title={`Titre de repli (${fallbackMeta.label})`}
+                className="inline-flex items-center gap-1 rounded border border-[#2c2c38] bg-[#18181f] px-1.5 py-0.5 text-[10px] font-medium text-[#9ca0b5] whitespace-nowrap"
+              >
+                <span aria-hidden="true">{fallbackMeta.flag}</span>
+                <span>{fallbackMeta.shortCode}</span>
+              </span>
+            )}
+            <a
+              href={epLink.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`Voir ${ep.code} sur ${epLink.label}`}
+              title={`Ouvrir ${ep.code} sur ${epLink.label}`}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium text-[#6d7088] hover:text-[#01b4e4] hover:bg-[#1f222d] border border-transparent hover:border-[#2c3142] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#01b4e4]/70 transition-colors whitespace-nowrap shrink-0"
+            >
+              <span>{epLink.label}</span>
+              <ExternalLink className="w-3 h-3" aria-hidden="true" />
+            </a>
+          </div>
         </div>
 
         <div className="text-xs text-[#8e90a6] mt-1 tabular-nums flex flex-wrap items-center gap-x-1.5">
@@ -354,7 +375,7 @@ export function EpisodeList({
   activeSource,
   tvdbId,
   imdbId,
-  includeEnglishTitles = false,
+  providerPrimaryLanguage = DEFAULT_PRIMARY_LANGUAGE,
   groupedBySeason,
   query,
   forceExpandAll,
@@ -512,7 +533,7 @@ export function EpisodeList({
                     activeSource={activeSource}
                     tvdbId={tvdbId}
                     imdbId={imdbId}
-                    includeEnglishTitles={includeEnglishTitles}
+                    providerPrimaryLanguage={providerPrimaryLanguage}
                     ep={ep}
                     query={query}
                   />

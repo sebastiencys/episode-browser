@@ -9,6 +9,10 @@ import type {
 } from '../types/tmdb';
 import { normalizeGenres } from '../utils/episodeSearch';
 import { translateShowStatus } from '../utils/finaleDetector';
+import {
+  DEFAULT_PRIMARY_LANGUAGE,
+  formatProviderLanguageBadge,
+} from '../utils/localeLanguages';
 
 interface ShowHeaderCardProps {
   show: TmdbShowDetails;
@@ -16,7 +20,7 @@ interface ShowHeaderCardProps {
   isDemoMode: boolean;
   selectedSources: EpisodeSource[];
   sourceLanguages: Partial<Record<EpisodeSource, TitleLanguage>>;
-  includeEnglishTitles: boolean;
+  sourceSecondaryLanguages: Partial<Record<EpisodeSource, TitleLanguage>>;
   tvdbSeasonType: TvdbSeasonType;
   onBack: () => void;
 }
@@ -34,7 +38,7 @@ export function ShowHeaderCard({
   isDemoMode,
   selectedSources,
   sourceLanguages,
-  includeEnglishTitles,
+  sourceSecondaryLanguages,
   tvdbSeasonType,
   onBack,
 }: ShowHeaderCardProps) {
@@ -47,11 +51,10 @@ export function ShowHeaderCard({
   const externalLinks = buildShowExternalLinks(show);
 
   const formatSourceName = (source: EpisodeSource) => {
-    const baseLang = sourceLanguages[source] || (source === 'imdb' ? 'en' : show.language || 'fr');
-    const langTag =
-      source !== 'imdb' && baseLang === 'fr' && includeEnglishTitles
-        ? 'FR + EN'
-        : baseLang.toUpperCase();
+    const primary =
+      sourceLanguages[source] || (source === 'imdb' ? 'en-US' : show.language || DEFAULT_PRIMARY_LANGUAGE);
+    const secondary = source === 'imdb' ? undefined : sourceSecondaryLanguages[source];
+    const langTag = formatProviderLanguageBadge(primary, secondary).fullText;
     if (source === 'tvdb') return `TVDB (${TVDB_ORDER_LABELS[tvdbSeasonType]} · ${langTag})`;
     if (source === 'imdb') return `IMDb (OMDb · ${langTag})`;
     return isDemoMode ? `TMDB (Démo · ${langTag})` : `TMDB (${langTag})`;
@@ -86,10 +89,10 @@ export function ShowHeaderCard({
           <div className="flex items-start justify-between gap-2">
             <h2 className="font-display text-xl sm:text-2xl font-bold text-[#f3f4f8] tracking-tight min-w-0">
               {title}
-              {includeEnglishTitles && show.englishName && (
+              {show.secondaryName && (
                 <span className="text-[#9ca0b5] font-medium text-base sm:text-lg">
                   {' '}
-                  ({show.englishName})
+                  ({show.secondaryName})
                 </span>
               )}
             </h2>
@@ -121,7 +124,9 @@ export function ShowHeaderCard({
               </>
             )}
             <span aria-hidden="true">·</span>
-            <span>{totalEpisodes} épisodes</span>
+            <span>
+              {totalEpisodes} épisode{totalEpisodes > 1 ? 's' : ''}
+            </span>
             {show.vote_average ? (
               <>
                 <span aria-hidden="true">·</span>

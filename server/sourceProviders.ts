@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
 import type { RawEpisode, TitleLanguage, TvdbSeasonType } from '../src/types/tmdb.ts';
+import {
+  DEFAULT_PRIMARY_LANGUAGE,
+  getBaseLanguageCode,
+  normalizeLocaleCode,
+  toTvdbLanguageCode,
+} from '../src/utils/localeLanguages.ts';
 
 const TVDB_BASE = 'https://api4.thetvdb.com/v4';
 const OMDB_BASE = 'https://www.omdbapi.com/';
@@ -14,8 +20,6 @@ const ALLOWED_TVDB_SEASON_TYPES = new Set<TvdbSeasonType>([
   'dvd',
   'absolute',
 ]);
-
-const ALLOWED_LANGUAGES = new Set<TitleLanguage>(['fr', 'en']);
 
 export class ProviderValidationError extends Error {
   status: number;
@@ -40,7 +44,8 @@ export class ProviderUpstreamError extends Error {
 export interface ValidatedTvdbRequest {
   tvdbId: number;
   seasonType: TvdbSeasonType;
-  includeEnglish: boolean;
+  primaryLang: string;
+  secondaryLang: string;
   apiKey: string;
   pin: string;
 }
@@ -75,7 +80,23 @@ export function validateTvdbRequest(
     throw new ProviderValidationError('Type d’ordre de saisons TVDB non pris en charge.');
   }
 
-  const includeEnglish = payload.includeEnglish === true;
+  const primaryLang =
+    typeof payload.primaryLang === 'string'
+      ? normalizeLocaleCode(payload.primaryLang, DEFAULT_PRIMARY_LANGUAGE)
+      : DEFAULT_PRIMARY_LANGUAGE;
+
+  let secondaryLang = '';
+  if (typeof payload.secondaryLang === 'string' && payload.secondaryLang.trim()) {
+    const normalizedSecondary = normalizeLocaleCode(payload.secondaryLang, '');
+    if (
+      normalizedSecondary &&
+      getBaseLanguageCode(normalizedSecondary) !== getBaseLanguageCode(primaryLang)
+    ) {
+      secondaryLang = normalizedSecondary;
+    }
+  } else if (payload.includeEnglish === true && getBaseLanguageCode(primaryLang) !== 'en') {
+    secondaryLang = 'en-US';
+  }
 
   const clientKey = typeof payload.apiKey === 'string' ? payload.apiKey.trim() : '';
   const serverKey = (env.TVDB_API_KEY || '').trim();
@@ -101,7 +122,8 @@ export function validateTvdbRequest(
   return {
     tvdbId,
     seasonType: rawSeasonType as TvdbSeasonType,
-    includeEnglish,
+    primaryLang,
+    secondaryLang,
     apiKey,
     pin,
   };
@@ -204,25 +226,32 @@ export function normalizeTvdbEpisodes(
   tvdbSeriesId: number,
   seasonType: TvdbSeasonType,
   language?: TitleLanguage,
-  englishRecords?: TvdbRawEpisodeRecord[]
+  secondaryRecords?: TvdbRawEpisodeRecord[],
+  secondaryLanguage?: TitleLanguage
 ): RawEpisode[] {
   const normalized: RawEpisode[] = [];
-  const englishById = new Map<number, string>();
-  const englishByCode = new Map<string, string>();
+  const secondaryById = new Map<number, string>();
+  const secondaryByCode = new Map<string, string>();
 
-  if (englishRecords && englishRecords.length > 0) {
-    for (const enRec of englishRecords) {
-      const enTitle = (enRec.name || '').trim();
-      if (!enTitle) continue;
-      if (typeof enRec.id === 'number' && Number.isInteger(enRec.id) && enRec.id > 0) {
-        englishById.set(enRec.id, enTitle);
+  if (secondaryRecords && secondaryRecords.length > 0) {
+    for (const secRec of secondaryRecords) {
+      const secTitle = (secRec.name || '').trim();
+      if (!secTitle) continue;
+      if (typeof secRec.id === 'number' && Number.isInteger(secRec.id) && secRec.id > 0) {
+        secondaryById.set(secRec.id, secTitle);
       }
-      const coords = resolveTvdbSeasonEpisode(enRec, seasonType);
+      const coords = resolveTvdbSeasonEpisode(secRec, seasonType);
       if (coords) {
-        englishByCode.set(`${coords.season}:${coords.episodeNumber}`, enTitle);
+        secondaryByCode.set(`${coords.season}:${coords.episodeNumber}`, secTitle);
       }
     }
   }
+
+  const sameBaseLanguage = Boolean(
+    language &&
+      secondaryLanguage &&
+      getBaseLanguageCode(language) === getBaseLanguageCode(secondaryLanguage)
+  );
 
   for (const rec of records) {
     const coords = resolveTvdbSeasonEpisode(rec, seasonType);
@@ -235,20 +264,28 @@ export function normalizeTvdbEpisodes(
       : `https://www.thetvdb.com/dereferrer/series/${encodeURIComponent(String(tvdbSeriesId))}`;
 
     const primaryTitle = (rec.name || '').trim();
-    const enCandidate =
-      (epId ? englishById.get(epId) : undefined) ||
-      englishByCode.get(`${season}:${episodeNumber}`) ||
+    const secCandidate =
+      (epId ? secondaryById.get(epId) : undefined) ||
+      secondaryByCode.get(`${season}:${episodeNumber}`) ||
       '';
-    const hasDistinctEnglish =
-      language !== 'en' &&
-      enCandidate.length > 0 &&
-      enCandidate.toLowerCase() !== primaryTitle.toLowerCase();
+    const hasPrimary = primaryTitle.length > 0;
+    const hasDistinctSecondary =
+      hasPrimary &&
+      !sameBaseLanguage &&
+      secCandidate.length > 0 &&
+      secCandidate.toLowerCase() !== primaryTitle.toLowerCase();
+
+    const resolvedLang = hasPrimary
+      ? language
+      : secCandidate
+        ? secondaryLanguage || 'en-US'
+        : language;
 
     normalized.push({
       s: season,
       e: episodeNumber,
-      title: primaryTitle || enCandidate,
-      englishTitle: hasDistinctEnglish ? enCandidate : undefined,
+      title: primaryTitle || secCandidate,
+      secondaryTitle: hasDistinctSecondary ? secCandidate : undefined,
       overview: (rec.overview || '').trim(),
       air: typeof rec.aired === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rec.aired.trim())
         ? rec.aired.trim()
@@ -258,7 +295,8 @@ export function normalizeTvdbEpisodes(
       still: normalizeTvdbImageUrl(rec.image),
       episodeId: epId ?? undefined,
       externalUrl,
-      language: primaryTitle ? language : enCandidate ? 'en' : language,
+      language: resolvedLang,
+      secondaryLanguage: hasDistinctSecondary ? secondaryLanguage : undefined,
     });
   }
 
@@ -313,7 +351,7 @@ export function normalizeOmdbSeasonEpisodes(
       still: '',
       episodeId: epImdbId || undefined,
       externalUrl,
-      language: 'en',
+      language: 'en-US',
     });
   }
 
@@ -387,13 +425,13 @@ async function fetchTvdbPaginatedEpisodes(
   tvdbId: number,
   seasonType: TvdbSeasonType,
   token: string,
-  lang?: 'fra' | 'eng'
+  lang?: string
 ): Promise<TvdbRawEpisodeRecord[]> {
   const collected: TvdbRawEpisodeRecord[] = [];
   let page = 0;
 
   while (page < MAX_TVDB_PAGES) {
-    const langSegment = lang ? `/${lang}` : '';
+    const langSegment = lang ? `/${encodeURIComponent(lang)}` : '';
     const url = `${TVDB_BASE}/series/${encodeURIComponent(String(tvdbId))}/episodes/${encodeURIComponent(seasonType)}${langSegment}?page=${page}`;
     const response = await fetch(url, {
       headers: {
@@ -433,33 +471,40 @@ export async function fetchTvdbEpisodesForShow(req: ValidatedTvdbRequest): Promi
   episodes: RawEpisode[];
   sourceUrl: string;
   language: TitleLanguage;
-  hasEnglishTitles: boolean;
+  secondaryLanguage?: TitleLanguage;
 }> {
   let token = await getTvdbBearerToken(req.apiKey, req.pin, false);
+
+  const primaryLocale = normalizeLocaleCode(req.primaryLang, DEFAULT_PRIMARY_LANGUAGE);
+  const primaryTvdbCode = toTvdbLanguageCode(primaryLocale);
+  const secondaryLocale = req.secondaryLang ? normalizeLocaleCode(req.secondaryLang, '') : '';
+  const secondaryTvdbCode = secondaryLocale ? toTvdbLanguageCode(secondaryLocale) : '';
+  const shouldFetchSecondary = Boolean(secondaryLocale && secondaryTvdbCode !== primaryTvdbCode);
 
   const loadWithLangFallback = async (
     bearer: string
   ): Promise<{
     records: TvdbRawEpisodeRecord[];
-    englishRecords: TvdbRawEpisodeRecord[];
+    secondaryRecords: TvdbRawEpisodeRecord[];
     language: TitleLanguage;
+    secondaryLanguage?: TitleLanguage;
   }> => {
     try {
-      const frRecords = await fetchTvdbPaginatedEpisodes(
+      const primaryRecords = await fetchTvdbPaginatedEpisodes(
         req.tvdbId,
         req.seasonType,
         bearer,
-        'fra'
+        primaryTvdbCode
       );
-      if (frRecords.some(r => (r.name || '').trim().length > 0)) {
-        let englishRecords: TvdbRawEpisodeRecord[] = [];
-        if (req.includeEnglish) {
+      if (primaryRecords.some(r => (r.name || '').trim().length > 0)) {
+        let secondaryRecords: TvdbRawEpisodeRecord[] = [];
+        if (shouldFetchSecondary) {
           try {
-            englishRecords = await fetchTvdbPaginatedEpisodes(
+            secondaryRecords = await fetchTvdbPaginatedEpisodes(
               req.tvdbId,
               req.seasonType,
               bearer,
-              'eng'
+              secondaryTvdbCode
             );
           } catch (err) {
             if (err instanceof ProviderUpstreamError && err.status === 401) {
@@ -467,7 +512,15 @@ export async function fetchTvdbEpisodesForShow(req: ValidatedTvdbRequest): Promi
             }
           }
         }
-        return { records: frRecords, englishRecords, language: 'fr' };
+        return {
+          records: primaryRecords,
+          secondaryRecords,
+          language: primaryLocale,
+          secondaryLanguage:
+            secondaryRecords.some(r => (r.name || '').trim().length > 0)
+              ? secondaryLocale
+              : undefined,
+        };
       }
     } catch (err) {
       if (err instanceof ProviderUpstreamError && err.status === 401) {
@@ -475,19 +528,39 @@ export async function fetchTvdbEpisodesForShow(req: ValidatedTvdbRequest): Promi
       }
     }
 
-    try {
-      const engRecords = await fetchTvdbPaginatedEpisodes(
-        req.tvdbId,
-        req.seasonType,
-        bearer,
-        'eng'
-      );
-      if (engRecords.some(r => (r.name || '').trim().length > 0)) {
-        return { records: engRecords, englishRecords: [], language: 'en' };
+    if (shouldFetchSecondary) {
+      try {
+        const secAsFallback = await fetchTvdbPaginatedEpisodes(
+          req.tvdbId,
+          req.seasonType,
+          bearer,
+          secondaryTvdbCode
+        );
+        if (secAsFallback.some(r => (r.name || '').trim().length > 0)) {
+          return { records: secAsFallback, secondaryRecords: [], language: secondaryLocale };
+        }
+      } catch (err) {
+        if (err instanceof ProviderUpstreamError && err.status === 401) {
+          throw err;
+        }
       }
-    } catch (err) {
-      if (err instanceof ProviderUpstreamError && err.status === 401) {
-        throw err;
+    }
+
+    if (primaryTvdbCode !== 'eng' && secondaryTvdbCode !== 'eng') {
+      try {
+        const engRecords = await fetchTvdbPaginatedEpisodes(
+          req.tvdbId,
+          req.seasonType,
+          bearer,
+          'eng'
+        );
+        if (engRecords.some(r => (r.name || '').trim().length > 0)) {
+          return { records: engRecords, secondaryRecords: [], language: 'en-US' };
+        }
+      } catch (err) {
+        if (err instanceof ProviderUpstreamError && err.status === 401) {
+          throw err;
+        }
       }
     }
 
@@ -496,13 +569,14 @@ export async function fetchTvdbEpisodesForShow(req: ValidatedTvdbRequest): Promi
       req.seasonType,
       bearer
     );
-    return { records: fallbackRecords, englishRecords: [], language: 'en' };
+    return { records: fallbackRecords, secondaryRecords: [], language: 'en-US' };
   };
 
   let loaded: {
     records: TvdbRawEpisodeRecord[];
-    englishRecords: TvdbRawEpisodeRecord[];
+    secondaryRecords: TvdbRawEpisodeRecord[];
     language: TitleLanguage;
+    secondaryLanguage?: TitleLanguage;
   };
   try {
     loaded = await loadWithLangFallback(token);
@@ -520,15 +594,17 @@ export async function fetchTvdbEpisodesForShow(req: ValidatedTvdbRequest): Promi
     req.tvdbId,
     req.seasonType,
     loaded.language,
-    loaded.englishRecords
+    loaded.secondaryRecords,
+    loaded.secondaryLanguage
   );
-  const hasEnglishTitles = episodes.some(ep => Boolean(ep.englishTitle));
 
   return {
     episodes,
     sourceUrl: `https://www.thetvdb.com/dereferrer/series/${encodeURIComponent(String(req.tvdbId))}`,
     language: loaded.language,
-    hasEnglishTitles,
+    secondaryLanguage: episodes.some(ep => Boolean(ep.secondaryTitle))
+      ? loaded.secondaryLanguage
+      : undefined,
   };
 }
 
@@ -620,6 +696,6 @@ export async function fetchImdbEpisodesViaOmdb(
   return {
     episodes: allEpisodes,
     sourceUrl: `https://www.imdb.com/title/${encodeURIComponent(req.imdbId)}/episodes/`,
-    language: 'en',
+    language: 'en-US',
   };
 }

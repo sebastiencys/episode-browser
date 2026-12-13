@@ -6,7 +6,7 @@ import {
   episodeMatchesDate,
   episodeMatchesQuery,
   filterEpisodes,
-  formatDisplayEnglishTitle,
+  formatDisplaySecondaryTitle,
   formatFrenchDate,
   splitHighlightSegments,
 } from './episodeSearch';
@@ -146,20 +146,21 @@ test('buildExclusiveGenreSections excludes pinned shows and respects pinned genr
   assert.deepEqual(sections[2].shows.map(s => s.id), [2]);
 });
 
-test('formatDisplayEnglishTitle and episodeMatchesQuery handle secondary English titles cleanly', () => {
+test('formatDisplaySecondaryTitle and episodeMatchesQuery handle secondary titles cleanly', () => {
   assert.equal(
-    formatDisplayEnglishTitle('Le Choix', "Cat's in the Bag...", 'fr'),
+    formatDisplaySecondaryTitle('Le Choix', "Cat's in the Bag...", 'fr-FR', 'en-US'),
     "Cat's in the Bag..."
   );
-  assert.equal(formatDisplayEnglishTitle('Phoenix', 'Phoenix', 'fr'), null);
-  assert.equal(formatDisplayEnglishTitle('Felina', 'Felina', 'en'), null);
-  assert.equal(formatDisplayEnglishTitle('Le Choix', '  ', 'fr'), null);
+  assert.equal(formatDisplaySecondaryTitle('Phoenix', 'Phoenix', 'fr-FR', 'en-US'), null);
+  assert.equal(formatDisplaySecondaryTitle('Felina', 'Felina', 'en-US', 'en-GB'), null);
+  assert.equal(formatDisplaySecondaryTitle('Le Choix', '  ', 'fr-FR', 'en-US'), null);
 
   const bilingualEp = {
     ...sampleEpisodes[0],
     title: 'Le Choix',
-    englishTitle: "Cat's in the Bag...",
-    language: 'fr' as const,
+    secondaryTitle: "Cat's in the Bag...",
+    language: 'fr-FR',
+    secondaryLanguage: 'en-US',
   };
   assert.equal(episodeMatchesQuery(bilingualEp, "Cat's in the Bag"), true);
   assert.equal(episodeMatchesQuery(bilingualEp, 'Le Choix'), true);

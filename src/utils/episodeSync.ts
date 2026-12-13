@@ -193,7 +193,7 @@ function buildRowsByNumbering(
 }
 
 function getCandidateNormTitles(ep: ClassifiedEpisode): string[] {
-  const norms = [normalizeEpisodeTitle(ep.title), normalizeEpisodeTitle(ep.englishTitle)].filter(
+  const norms = [normalizeEpisodeTitle(ep.title), normalizeEpisodeTitle(ep.secondaryTitle)].filter(
     Boolean
   );
   return Array.from(new Set(norms));

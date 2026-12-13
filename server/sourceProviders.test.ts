@@ -9,22 +9,42 @@ import {
   validateTvdbRequest,
 } from './sourceProviders.ts';
 
-test('validateTvdbRequest validates tvdbId, seasonType allowlist, includeEnglish, and resolves env fallback', () => {
+test('validateTvdbRequest validates tvdbId, seasonType allowlist, primaryLang/secondaryLang, and env fallback', () => {
   const valid = validateTvdbRequest(
     { tvdbId: 81189, seasonType: 'dvd' },
     { TVDB_API_KEY: 'srv-key', TVDB_PIN: '1234' }
   );
   assert.equal(valid.tvdbId, 81189);
   assert.equal(valid.seasonType, 'dvd');
-  assert.equal(valid.includeEnglish, false);
+  assert.equal(valid.primaryLang, 'fr-FR');
+  assert.equal(valid.secondaryLang, '');
   assert.equal(valid.apiKey, 'srv-key');
   assert.equal(valid.pin, '1234');
 
-  const validWithEn = validateTvdbRequest(
-    { tvdbId: 81189, seasonType: 'default', includeEnglish: true, apiKey: 'k' },
+  const validWithSecondary = validateTvdbRequest(
+    {
+      tvdbId: 81189,
+      seasonType: 'default',
+      primaryLang: 'de-DE',
+      secondaryLang: 'en-US',
+      apiKey: 'k',
+    },
     {}
   );
-  assert.equal(validWithEn.includeEnglish, true);
+  assert.equal(validWithSecondary.primaryLang, 'de-DE');
+  assert.equal(validWithSecondary.secondaryLang, 'en-US');
+
+  const sameBase = validateTvdbRequest(
+    {
+      tvdbId: 81189,
+      seasonType: 'default',
+      primaryLang: 'en-US',
+      secondaryLang: 'en-GB',
+      apiKey: 'k',
+    },
+    {}
+  );
+  assert.equal(sameBase.secondaryLang, '');
 
   assert.throws(
     () => validateTvdbRequest({ tvdbId: 0, apiKey: 'abc' }, {}),
@@ -118,18 +138,20 @@ test('normalizeTvdbEpisodes filters specials, sorts episodes, and builds safe TV
     ],
     81189,
     'default',
-    'fr',
+    'fr-FR',
     [
       { id: 201, seasonNumber: 1, number: 1, name: 'Pilot' },
       { id: 202, seasonNumber: 1, number: 2, name: "Cat's in the Bag..." },
       { id: 203, seasonNumber: 2, number: 12, name: 'Phoenix' },
-    ]
+    ],
+    'en-US'
   );
   assert.equal(bilingualEps[0].title, 'Chute libre');
-  assert.equal(bilingualEps[0].englishTitle, 'Pilot');
+  assert.equal(bilingualEps[0].secondaryTitle, 'Pilot');
+  assert.equal(bilingualEps[0].secondaryLanguage, 'en-US');
   assert.equal(bilingualEps[1].title, 'Le Choix');
-  assert.equal(bilingualEps[1].englishTitle, "Cat's in the Bag...");
-  assert.equal(bilingualEps[2].englishTitle, undefined);
+  assert.equal(bilingualEps[1].secondaryTitle, "Cat's in the Bag...");
+  assert.equal(bilingualEps[2].secondaryTitle, undefined);
 });
 
 test('normalizeOmdbSeasonEpisodes maps ratings, dates, and IMDb episode URLs cleanly', () => {

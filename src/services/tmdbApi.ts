@@ -6,6 +6,11 @@ import type {
   TmdbShowSummary,
   TvdbSeasonType,
 } from '../types/tmdb';
+import {
+  DEFAULT_PRIMARY_LANGUAGE,
+  getBaseLanguageCode,
+  normalizeLocaleCode,
+} from '../utils/localeLanguages';
 
 const BASE = 'https://api.themoviedb.org/3';
 export const TMDB_WEB = 'https://www.themoviedb.org/tv/';
@@ -154,19 +159,15 @@ export function buildShowExternalLinks(
   return links;
 }
 
-function toTmdbLanguageParam(language: TitleLanguage): string {
-  return language === 'en' ? 'en-US' : 'fr-FR';
-}
-
 async function tmdbFetch<T>(
   path: string,
   apiKey: string,
   params: Record<string, string> = {},
-  language: TitleLanguage = 'fr'
+  language: TitleLanguage = DEFAULT_PRIMARY_LANGUAGE
 ): Promise<T> {
   const url = new URL(BASE + path);
   url.searchParams.set('api_key', apiKey);
-  url.searchParams.set('language', toTmdbLanguageParam(language));
+  url.searchParams.set('language', normalizeLocaleCode(language, DEFAULT_PRIMARY_LANGUAGE));
   for (const [k, v] of Object.entries(params)) {
     url.searchParams.set(k, v);
   }
@@ -180,7 +181,7 @@ async function tmdbFetch<T>(
 export async function searchTmdbShows(
   query: string,
   apiKey: string,
-  language: TitleLanguage = 'fr'
+  language: TitleLanguage = DEFAULT_PRIMARY_LANGUAGE
 ): Promise<TmdbShowSummary[]> {
   const data = await tmdbFetch<{ results?: TmdbShowSummary[] }>(
     '/search/tv',
@@ -208,98 +209,113 @@ interface TmdbSeasonResponse {
 export async function fetchTmdbShowWithEpisodes(
   id: number,
   apiKey: string,
-  includeEnglishTitles = false
+  primaryLanguage: TitleLanguage = DEFAULT_PRIMARY_LANGUAGE,
+  secondaryLanguage: TitleLanguage = ''
 ): Promise<{ show: TmdbShowDetails; episodes: RawEpisode[] }> {
-  const [rawShowFr, rawShowEn] = await Promise.all([
+  const primaryLocale = normalizeLocaleCode(primaryLanguage, DEFAULT_PRIMARY_LANGUAGE);
+  const secondaryLocale = secondaryLanguage.trim()
+    ? normalizeLocaleCode(secondaryLanguage, '')
+    : '';
+  const shouldFetchSecondary = Boolean(
+    secondaryLocale && getBaseLanguageCode(secondaryLocale) !== getBaseLanguageCode(primaryLocale)
+  );
+
+  const [rawShowPrimary, rawShowSecondary] = await Promise.all([
     tmdbFetch<TmdbShowDetails>(
       `/tv/${id}`,
       apiKey,
       { append_to_response: 'external_ids' },
-      'fr'
+      primaryLocale
     ),
-    includeEnglishTitles
-      ? tmdbFetch<TmdbShowDetails>(`/tv/${id}`, apiKey, {}, 'en').catch(() => null)
+    shouldFetchSecondary
+      ? tmdbFetch<TmdbShowDetails>(`/tv/${id}`, apiKey, {}, secondaryLocale).catch(() => null)
       : Promise.resolve(null),
   ]);
 
-  const frShowName = (rawShowFr.name || '').trim();
-  const enShowName = (rawShowEn?.name || '').trim();
+  const primaryShowName = (rawShowPrimary.name || '').trim();
+  const secondaryShowName = (rawShowSecondary?.name || '').trim();
   const show: TmdbShowDetails = {
-    ...rawShowFr,
-    language: 'fr',
-    englishName:
-      includeEnglishTitles && enShowName && enShowName.toLowerCase() !== frShowName.toLowerCase()
-        ? enShowName
+    ...rawShowPrimary,
+    language: primaryLocale,
+    secondaryName:
+      shouldFetchSecondary &&
+      secondaryShowName &&
+      secondaryShowName.toLowerCase() !== primaryShowName.toLowerCase()
+        ? secondaryShowName
         : undefined,
   };
   const seasons = (show.seasons || []).filter(s => s.season_number > 0);
 
-  const [seasonPayloadsFr, seasonPayloadsEn] = await Promise.all([
+  const [seasonPayloadsPrimary, seasonPayloadsSecondary] = await Promise.all([
     Promise.all(
       seasons.map(s =>
         tmdbFetch<TmdbSeasonResponse>(
           `/tv/${id}/season/${s.season_number}`,
           apiKey,
           {},
-          'fr'
+          primaryLocale
         ).catch(() => null)
       )
     ),
-    includeEnglishTitles
+    shouldFetchSecondary
       ? Promise.all(
           seasons.map(s =>
             tmdbFetch<TmdbSeasonResponse>(
               `/tv/${id}/season/${s.season_number}`,
               apiKey,
               {},
-              'en'
+              secondaryLocale
             ).catch(() => null)
           )
         )
       : Promise.resolve([] as Array<TmdbSeasonResponse | null>),
   ]);
 
-  const englishTitleByCode = new Map<string, string>();
-  if (includeEnglishTitles) {
-    seasonPayloadsEn.forEach(season => {
+  const secondaryTitleByCode = new Map<string, string>();
+  if (shouldFetchSecondary) {
+    seasonPayloadsSecondary.forEach(season => {
       if (!season || !season.episodes) return;
       season.episodes.forEach(ep => {
-        const cleanEn = (ep.name || '').trim();
-        if (cleanEn) {
-          englishTitleByCode.set(`${season.season_number}:${ep.episode_number}`, cleanEn);
+        const cleanSec = (ep.name || '').trim();
+        if (cleanSec) {
+          secondaryTitleByCode.set(`${season.season_number}:${ep.episode_number}`, cleanSec);
         }
       });
     });
   }
 
   const episodes: RawEpisode[] = [];
-  seasonPayloadsFr.forEach(season => {
+  seasonPayloadsPrimary.forEach(season => {
     if (!season || !season.episodes) return;
     season.episodes.forEach(ep => {
-      const frTitle = (ep.name || '').trim();
-      const enTitle = englishTitleByCode.get(`${season.season_number}:${ep.episode_number}`) || '';
-      const hasFrTitle = frTitle.length > 0;
-      const primaryTitle = hasFrTitle ? frTitle : enTitle;
-      const primaryLang: TitleLanguage = hasFrTitle ? 'fr' : enTitle ? 'en' : 'fr';
+      const primaryTitle = (ep.name || '').trim();
+      const secTitle = secondaryTitleByCode.get(`${season.season_number}:${ep.episode_number}`) || '';
+      const hasPrimaryTitle = primaryTitle.length > 0;
+      const resolvedTitle = hasPrimaryTitle ? primaryTitle : secTitle;
+      const resolvedLang: TitleLanguage = hasPrimaryTitle
+        ? primaryLocale
+        : secTitle
+          ? secondaryLocale
+          : primaryLocale;
+      const hasDistinctSecondary =
+        shouldFetchSecondary &&
+        hasPrimaryTitle &&
+        secTitle.length > 0 &&
+        secTitle.toLowerCase() !== resolvedTitle.toLowerCase();
 
       episodes.push({
         s: season.season_number,
         e: ep.episode_number,
-        title: primaryTitle,
-        englishTitle:
-          includeEnglishTitles &&
-          primaryLang === 'fr' &&
-          enTitle &&
-          enTitle.toLowerCase() !== primaryTitle.toLowerCase()
-            ? enTitle
-            : undefined,
+        title: resolvedTitle,
+        secondaryTitle: hasDistinctSecondary ? secTitle : undefined,
         overview: ep.overview || '',
         air: ep.air_date || '',
         rating: ep.vote_average || 0,
         votes: ep.vote_count || 0,
         still: ep.still_path || '',
         episodeType: ep.episode_type || undefined,
-        language: primaryLang,
+        language: resolvedLang,
+        secondaryLanguage: hasDistinctSecondary ? secondaryLocale : undefined,
       });
     });
   });
@@ -318,7 +334,8 @@ export async function fetchServerSourcesStatus(): Promise<ServerSourcesStatus> {
 export async function fetchTvdbEpisodesViaProxy(params: {
   tvdbId: number;
   seasonType: TvdbSeasonType;
-  includeEnglish?: boolean;
+  primaryLang?: string;
+  secondaryLang?: string;
   apiKey?: string;
   pin?: string;
 }): Promise<{
@@ -326,7 +343,7 @@ export async function fetchTvdbEpisodesViaProxy(params: {
   sourceUrl: string;
   seasonType: TvdbSeasonType;
   language: TitleLanguage;
-  hasEnglishTitles: boolean;
+  secondaryLanguage?: TitleLanguage;
 }> {
   const response = await fetch('/api/episodes/tvdb', {
     method: 'POST',
@@ -338,7 +355,7 @@ export async function fetchTvdbEpisodesViaProxy(params: {
     sourceUrl?: string;
     seasonType?: TvdbSeasonType;
     language?: TitleLanguage;
-    hasEnglishTitles?: boolean;
+    secondaryLanguage?: TitleLanguage;
     error?: string;
   };
   if (!response.ok) {
@@ -348,8 +365,8 @@ export async function fetchTvdbEpisodesViaProxy(params: {
     episodes: data.episodes || [],
     sourceUrl: data.sourceUrl || tvdbSeriesUrl(params.tvdbId),
     seasonType: data.seasonType || params.seasonType,
-    language: data.language || 'fr',
-    hasEnglishTitles: Boolean(data.hasEnglishTitles),
+    language: data.language || normalizeLocaleCode(params.primaryLang, DEFAULT_PRIMARY_LANGUAGE),
+    secondaryLanguage: data.secondaryLanguage || undefined,
   };
 }
 
@@ -376,6 +393,6 @@ export async function fetchImdbEpisodesViaProxy(params: {
     episodes: data.episodes || [],
     sourceUrl:
       data.sourceUrl || `https://www.imdb.com/title/${encodeURIComponent(params.imdbId)}/episodes/`,
-    language: data.language || 'en',
+    language: data.language || 'en-US',
   };
 }

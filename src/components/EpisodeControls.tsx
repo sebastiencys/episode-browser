@@ -2,9 +2,14 @@ import { ArrowLeftRight, Check, Database, Search, X } from 'lucide-react';
 import type {
   EpisodeSource,
   EpisodeSyncMode,
+  TitleLanguage,
   TmdbSeasonSummary,
   TvdbSeasonType,
 } from '../types/tmdb';
+import {
+  DEFAULT_PRIMARY_LANGUAGE,
+  formatProviderLanguageBadge,
+} from '../utils/localeLanguages';
 
 interface EpisodeControlsProps {
   query: string;
@@ -19,6 +24,8 @@ interface EpisodeControlsProps {
   countLabel: string;
   selectedSources: EpisodeSource[];
   onToggleSource: (source: EpisodeSource) => void;
+  sourceLanguages: Partial<Record<EpisodeSource, TitleLanguage>>;
+  sourceSecondaryLanguages: Partial<Record<EpisodeSource, TitleLanguage>>;
   syncMode: EpisodeSyncMode;
   onSyncModeChange: (mode: EpisodeSyncMode) => void;
   hasTvdbId: boolean;
@@ -58,6 +65,8 @@ export function EpisodeControls({
   countLabel,
   selectedSources,
   onToggleSource,
+  sourceLanguages,
+  sourceSecondaryLanguages,
   syncMode,
   onSyncModeChange,
   hasTvdbId,
@@ -69,6 +78,16 @@ export function EpisodeControls({
   const tvdbSelected = selectedSources.includes('tvdb');
   const imdbSelected = selectedSources.includes('imdb');
   const isComparisonMode = selectedSources.length >= 2;
+
+  const tmdbLangBadge = formatProviderLanguageBadge(
+    sourceLanguages.tmdb || DEFAULT_PRIMARY_LANGUAGE,
+    sourceSecondaryLanguages.tmdb
+  );
+  const tvdbLangBadge = formatProviderLanguageBadge(
+    sourceLanguages.tvdb || sourceLanguages.tmdb || DEFAULT_PRIMARY_LANGUAGE,
+    sourceSecondaryLanguages.tvdb
+  );
+  const imdbLangBadge = formatProviderLanguageBadge(sourceLanguages.imdb || 'en-US');
 
   return (
     <div className="flex flex-col gap-3">
@@ -90,10 +109,10 @@ export function EpisodeControls({
               aria-pressed={tmdbSelected}
               title={
                 tmdbSelected && selectedSources.length === 1
-                  ? 'Au moins 1 provider doit rester actif'
+                  ? `TMDB (${tmdbLangBadge.fullText}) — Au moins 1 provider doit rester actif`
                   : tmdbSelected
-                    ? 'Masquer TMDB'
-                    : 'Ajouter TMDB à la vue'
+                    ? `Masquer TMDB (${tmdbLangBadge.fullText})`
+                    : `Ajouter TMDB (${tmdbLangBadge.fullText}) à la vue`
               }
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 tmdbSelected
@@ -103,6 +122,9 @@ export function EpisodeControls({
             >
               {tmdbSelected && <Check className="w-3 h-3 shrink-0" aria-hidden="true" />}
               <span>TMDB</span>
+              <span aria-hidden="true" className="text-[12px] leading-none">
+                {tmdbLangBadge.flagText}
+              </span>
             </button>
 
             <button
@@ -114,10 +136,10 @@ export function EpisodeControls({
                 !hasTvdbId
                   ? 'Identifiant TVDB indisponible pour cette série'
                   : tvdbSelected && selectedSources.length === 1
-                    ? 'Au moins 1 provider doit rester actif'
+                    ? `TVDB (${tvdbLangBadge.fullText}) — Au moins 1 provider doit rester actif`
                     : tvdbSelected
-                      ? 'Masquer TVDB'
-                      : 'Ajouter TVDB côte à côte'
+                      ? `Masquer TVDB (${tvdbLangBadge.fullText})`
+                      : `Ajouter TVDB (${tvdbLangBadge.fullText}) côte à côte`
               }
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 ${
                 !hasTvdbId
@@ -129,6 +151,11 @@ export function EpisodeControls({
             >
               {tvdbSelected && <Check className="w-3 h-3 shrink-0" aria-hidden="true" />}
               <span>TVDB</span>
+              {hasTvdbId && (
+                <span aria-hidden="true" className="text-[12px] leading-none">
+                  {tvdbLangBadge.flagText}
+                </span>
+              )}
             </button>
 
             <button
@@ -140,10 +167,10 @@ export function EpisodeControls({
                 !hasImdbId
                   ? 'Identifiant IMDb indisponible pour cette série'
                   : imdbSelected && selectedSources.length === 1
-                    ? 'Au moins 1 provider doit rester actif'
+                    ? `IMDb (${imdbLangBadge.fullText}) — Au moins 1 provider doit rester actif`
                     : imdbSelected
-                      ? 'Masquer IMDb (OMDb)'
-                      : 'Ajouter IMDb (OMDb) côte à côte'
+                      ? `Masquer IMDb (${imdbLangBadge.fullText})`
+                      : `Ajouter IMDb (${imdbLangBadge.fullText}) côte à côte`
               }
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 ${
                 !hasImdbId
@@ -155,6 +182,11 @@ export function EpisodeControls({
             >
               {imdbSelected && <Check className="w-3 h-3 shrink-0" aria-hidden="true" />}
               <span>IMDb (OMDb)</span>
+              {hasImdbId && (
+                <span aria-hidden="true" className="text-[12px] leading-none">
+                  {imdbLangBadge.flagText}
+                </span>
+              )}
             </button>
           </div>
         </div>

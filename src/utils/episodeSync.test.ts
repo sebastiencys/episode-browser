@@ -180,8 +180,8 @@ test('alignEpisodesAcrossSources filters rows across any matching provider on se
   assert.equal(normalizeEpisodeTitle('  Épisode: L’Âge d’Or! '), 'episode lage dor');
 });
 
-test('alignEpisodesAcrossSources aligns FR episode with EN provider via englishTitle in name mode', () => {
-  const tmdb = [{ ...makeEp(1, 2, 'Le Choix', '2008-01-27'), englishTitle: "Cat's in the Bag..." }];
+test('alignEpisodesAcrossSources aligns FR episode with EN provider via secondaryTitle in name mode', () => {
+  const tmdb = [{ ...makeEp(1, 2, 'Le Choix', '2008-01-27'), secondaryTitle: "Cat's in the Bag..." }];
   const imdb = [makeEp(1, 3, "Cat's in the Bag...", '2008-01-27')];
 
   const result = alignEpisodesAcrossSources({

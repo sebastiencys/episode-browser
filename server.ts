@@ -44,7 +44,7 @@ async function startServer() {
         sourceUrl: result.sourceUrl,
         seasonType: validated.seasonType,
         language: result.language,
-        hasEnglishTitles: result.hasEnglishTitles,
+        secondaryLanguage: result.secondaryLanguage,
       });
     } catch (err) {
       if (err instanceof ProviderValidationError || err instanceof ProviderUpstreamError) {

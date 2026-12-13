@@ -25,12 +25,18 @@ import type {
 } from '../types/tmdb';
 import {
   episodeMatchesDate,
-  formatDisplayEnglishTitle,
+  formatDisplaySecondaryTitle,
   formatFrenchDate,
   splitHighlightSegments,
 } from '../utils/episodeSearch';
 import type { AlignedEpisodeRow, AlignedSeasonGroup } from '../utils/episodeSync';
 import { getFinaleLabel } from '../utils/finaleDetector';
+import {
+  DEFAULT_PRIMARY_LANGUAGE,
+  formatProviderLanguageBadge,
+  getBaseLanguageCode,
+  getLanguageMeta,
+} from '../utils/localeLanguages';
 
 interface EpisodeComparisonListProps {
   showId: number;
@@ -42,7 +48,7 @@ interface EpisodeComparisonListProps {
   groupedBySeason: AlignedSeasonGroup[];
   episodesCountBySource: Partial<Record<EpisodeSource, number>>;
   sourceLanguages: Partial<Record<EpisodeSource, TitleLanguage>>;
-  includeEnglishTitles: boolean;
+  sourceSecondaryLanguages: Partial<Record<EpisodeSource, TitleLanguage>>;
   sourceLoading: Partial<Record<EpisodeSource, boolean>>;
   sourceErrors: Partial<Record<EpisodeSource, string>>;
   query: string;
@@ -194,7 +200,7 @@ function ComparisonCell({
   showId,
   tvdbId,
   imdbId,
-  includeEnglishTitles,
+  providerPrimaryLanguage,
   ep,
   query,
   syncMode,
@@ -206,7 +212,7 @@ function ComparisonCell({
   showId: number;
   tvdbId?: number | null;
   imdbId?: string | null;
-  includeEnglishTitles: boolean;
+  providerPrimaryLanguage: TitleLanguage;
   ep: ClassifiedEpisode | null;
   query: string;
   syncMode: EpisodeSyncMode;
@@ -254,17 +260,20 @@ function ComparisonCell({
   }
 
   const epTitle = ep.title || `Épisode ${ep.e}`;
-  const englishSubtitle = includeEnglishTitles
-    ? formatDisplayEnglishTitle(epTitle, ep.englishTitle, ep.language)
-    : null;
+  const secondarySubtitle = formatDisplaySecondaryTitle(
+    epTitle,
+    ep.secondaryTitle,
+    ep.language,
+    ep.secondaryLanguage
+  );
   const formattedAir = formatFrenchDate(ep.air);
   const epLink = getEpisodeLink(source, showId, ep, tvdbId, imdbId);
   const dateMatches = Boolean(query && episodeMatchesDate(ep.air, query));
-  const langBadge = ep.language
-    ? englishSubtitle
-      ? `${ep.language.toUpperCase()} + EN`
-      : ep.language.toUpperCase()
-    : '';
+  const hasFallbackLanguage = Boolean(
+    ep.language &&
+      getBaseLanguageCode(ep.language) !== getBaseLanguageCode(providerPrimaryLanguage)
+  );
+  const fallbackMeta = hasFallbackLanguage ? getLanguageMeta(ep.language) : null;
 
   const cardSurface =
     ep.finaleKind === 'series_finale'
@@ -279,7 +288,7 @@ function ComparisonCell({
 
   return (
     <div
-      className={`rounded-lg border px-3 py-2.5 flex flex-col justify-between gap-1.5 transition-colors ${cardSurface}`}
+      className={`rounded-lg border px-3 py-2.5 flex flex-col gap-1.5 transition-colors ${cardSurface}`}
       data-source={source}
       data-episode-code={ep.code}
     >
@@ -313,28 +322,36 @@ function ComparisonCell({
             )}
           </div>
 
-          <a
-            href={epLink.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label={`Voir ${ep.code} sur ${epLink.label}`}
-            title={`Ouvrir ${ep.code} sur ${epLink.label}`}
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium text-[#6d7088] hover:text-[#01b4e4] hover:bg-[#1f222d] transition-colors whitespace-nowrap shrink-0"
-          >
-            <span>
-              {epLink.label}
-              {langBadge ? ` · ${langBadge}` : ''}
-            </span>
-            <ExternalLink className="w-3 h-3" aria-hidden="true" />
-          </a>
+          <div className="inline-flex items-center gap-1 shrink-0">
+            {fallbackMeta && (
+              <span
+                title={`Titre de repli (${fallbackMeta.label})`}
+                className="inline-flex items-center gap-1 rounded border border-[#2c2c38] bg-[#18181f] px-1.5 py-0.5 text-[10px] font-medium text-[#9ca0b5] whitespace-nowrap"
+              >
+                <span aria-hidden="true">{fallbackMeta.flag}</span>
+                <span>{fallbackMeta.shortCode}</span>
+              </span>
+            )}
+            <a
+              href={epLink.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`Voir ${ep.code} sur ${epLink.label}`}
+              title={`Ouvrir ${ep.code} sur ${epLink.label}`}
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium text-[#6d7088] hover:text-[#01b4e4] hover:bg-[#1f222d] transition-colors whitespace-nowrap shrink-0"
+            >
+              <span>{epLink.label}</span>
+              <ExternalLink className="w-3 h-3" aria-hidden="true" />
+            </a>
+          </div>
         </div>
 
         <h4 className="text-sm font-semibold text-[#f1f2f7] leading-snug break-words">
           <HighlightedText text={epTitle} query={query} />
-          {englishSubtitle && (
+          {secondarySubtitle && (
             <span className="text-[#9ca0b5] font-normal">
               {' '}
-              (<HighlightedText text={englishSubtitle} query={query} />)
+              (<HighlightedText text={secondarySubtitle} query={query} />)
             </span>
           )}
         </h4>
@@ -407,7 +424,7 @@ export function EpisodeComparisonList({
   groupedBySeason,
   episodesCountBySource,
   sourceLanguages,
-  includeEnglishTitles,
+  sourceSecondaryLanguages,
   sourceLoading,
   sourceErrors,
   query,
@@ -437,9 +454,10 @@ export function EpisodeComparisonList({
           const isLoading = Boolean(sourceLoading[source]);
           const err = sourceErrors[source] || '';
           const count = episodesCountBySource[source] ?? 0;
-          const baseLang = (sourceLanguages[source] || (source === 'imdb' ? 'en' : 'fr')).toUpperCase();
-          const langTag =
-            source !== 'imdb' && baseLang === 'FR' && includeEnglishTitles ? 'FR + EN' : baseLang;
+          const primaryLang =
+            sourceLanguages[source] || (source === 'imdb' ? 'en-US' : DEFAULT_PRIMARY_LANGUAGE);
+          const secondaryLang = source === 'imdb' ? undefined : sourceSecondaryLanguages[source];
+          const langTag = formatProviderLanguageBadge(primaryLang, secondaryLang).fullText;
           const title = getSourceTitle(source, tvdbSeasonType);
           const directUrl =
             source === 'tvdb' && tvdbId
@@ -619,7 +637,10 @@ export function EpisodeComparisonList({
                                 showId={showId}
                                 tvdbId={tvdbId}
                                 imdbId={imdbId}
-                                includeEnglishTitles={includeEnglishTitles}
+                                providerPrimaryLanguage={
+                                  sourceLanguages[source] ||
+                                  (source === 'imdb' ? 'en-US' : DEFAULT_PRIMARY_LANGUAGE)
+                                }
                                 ep={row.cells[source] ?? null}
                                 query={query}
                                 syncMode={syncMode}

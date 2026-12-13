@@ -116,16 +116,24 @@ export function episodeMatchesDate(airDate: string, rawQuery: string): boolean {
   return false;
 }
 
-export function formatDisplayEnglishTitle(
+export function formatDisplaySecondaryTitle(
   primaryTitle: string,
-  englishTitle?: string,
-  primaryLanguage?: TitleLanguage
+  secondaryTitle?: string,
+  primaryLanguage?: TitleLanguage,
+  secondaryLanguage?: TitleLanguage
 ): string | null {
-  if (primaryLanguage === 'en') return null;
-  const cleanEn = (englishTitle || '').trim();
-  if (!cleanEn) return null;
-  if (cleanEn.toLowerCase() === primaryTitle.trim().toLowerCase()) return null;
-  return cleanEn;
+  const cleanSec = (secondaryTitle || '').trim();
+  if (!cleanSec) return null;
+  if (
+    primaryLanguage &&
+    secondaryLanguage &&
+    primaryLanguage.split(/[-_]/)[0].toLowerCase() ===
+      secondaryLanguage.split(/[-_]/)[0].toLowerCase()
+  ) {
+    return null;
+  }
+  if (cleanSec.toLowerCase() === primaryTitle.trim().toLowerCase()) return null;
+  return cleanSec;
 }
 
 export function episodeMatchesQuery(ep: ClassifiedEpisode, rawQuery: string): boolean {
@@ -135,7 +143,7 @@ export function episodeMatchesQuery(ep: ClassifiedEpisode, rawQuery: string): bo
   const compactCode = `s${ep.s}e${ep.e}`;
   const paddedCode = ep.code.toLowerCase();
   const matchable =
-    `${paddedCode} ${compactCode} ${ep.title} ${ep.englishTitle || ''} ${ep.overview}`.toLowerCase();
+    `${paddedCode} ${compactCode} ${ep.title} ${ep.secondaryTitle || ''} ${ep.overview}`.toLowerCase();
 
   if (matchable.includes(query)) return true;
 
