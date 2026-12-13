@@ -2,6 +2,7 @@ import type {
   ClassifiedEpisode,
   GenreSection,
   RecentShowEntry,
+  TitleLanguage,
   TmdbShowSummary,
 } from '../types/tmdb';
 
@@ -115,13 +116,26 @@ export function episodeMatchesDate(airDate: string, rawQuery: string): boolean {
   return false;
 }
 
+export function formatDisplayEnglishTitle(
+  primaryTitle: string,
+  englishTitle?: string,
+  primaryLanguage?: TitleLanguage
+): string | null {
+  if (primaryLanguage === 'en') return null;
+  const cleanEn = (englishTitle || '').trim();
+  if (!cleanEn) return null;
+  if (cleanEn.toLowerCase() === primaryTitle.trim().toLowerCase()) return null;
+  return cleanEn;
+}
+
 export function episodeMatchesQuery(ep: ClassifiedEpisode, rawQuery: string): boolean {
   const query = rawQuery.trim().toLowerCase();
   if (!query) return true;
 
   const compactCode = `s${ep.s}e${ep.e}`;
   const paddedCode = ep.code.toLowerCase();
-  const matchable = `${paddedCode} ${compactCode} ${ep.title} ${ep.overview}`.toLowerCase();
+  const matchable =
+    `${paddedCode} ${compactCode} ${ep.title} ${ep.englishTitle || ''} ${ep.overview}`.toLowerCase();
 
   if (matchable.includes(query)) return true;
 

@@ -1,0 +1,463 @@
+import type {
+  ClassifiedEpisode,
+  EpisodeSource,
+  EpisodeSyncMode,
+} from '../types/tmdb';
+import { episodeMatchesQuery } from './episodeSearch';
+
+export interface EpisodeRowDiffs {
+  hasMissing: boolean;
+  hasNumberMismatch: boolean;
+  hasTitleMismatch: boolean;
+  hasDateMismatch: boolean;
+  hasFinaleMismatch: boolean;
+  hasAnyDiff: boolean;
+}
+
+export interface AlignedEpisodeRow {
+  key: string;
+  sortSeason: number;
+  sortEpisode: number;
+  cells: Partial<Record<EpisodeSource, ClassifiedEpisode | null>>;
+  diffs: EpisodeRowDiffs;
+}
+
+export interface AlignedSeasonGroup {
+  season: number;
+  rows: AlignedEpisodeRow[];
+}
+
+export const SOURCE_ORDER: EpisodeSource[] = ['tmdb', 'tvdb', 'imdb'];
+
+export function sortSourcesCanonical(sources: EpisodeSource[]): EpisodeSource[] {
+  const unique = Array.from(new Set(sources));
+  return unique.sort((a, b) => SOURCE_ORDER.indexOf(a) - SOURCE_ORDER.indexOf(b));
+}
+
+export function normalizeEpisodeTitle(title?: string | null): string {
+  return (title || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/['’`]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function extractTitleDigits(normTitle: string): string {
+  return (normTitle.match(/\d+/g) || []).join('|');
+}
+
+function tokenizeTitle(normTitle: string): string[] {
+  if (!normTitle) return [];
+  return normTitle.split(/\s+/).filter(Boolean);
+}
+
+function titleSimilarity(aNorm: string, bNorm: string): number {
+  if (!aNorm || !bNorm) return 0;
+  if (aNorm === bNorm) return 1;
+
+  // Prevent e.g. "Part 1" matching "Part 2"
+  const aDigits = extractTitleDigits(aNorm);
+  const bDigits = extractTitleDigits(bNorm);
+  if ((aDigits || bDigits) && aDigits !== bDigits) {
+    return 0;
+  }
+
+  const aTokens = tokenizeTitle(aNorm);
+  const bTokens = tokenizeTitle(bNorm);
+  if (aTokens.length === 0 || bTokens.length === 0) return 0;
+
+  const aSet = new Set(aTokens);
+  const bSet = new Set(bTokens);
+  let intersection = 0;
+  for (const token of aSet) {
+    if (bSet.has(token)) intersection += 1;
+  }
+  const tokenJaccard = intersection / (aSet.size + bSet.size - intersection);
+
+  const smallerTokens = aSet.size <= bSet.size ? aTokens : bTokens;
+  const smallerNorm = aNorm.length <= bNorm.length ? aNorm : bNorm;
+  const isFullTokenSubset =
+    intersection > 0 &&
+    intersection === Math.min(aSet.size, bSet.size) &&
+    (smallerTokens.length >= 2 || smallerNorm.length >= 6);
+
+  if (isFullTokenSubset) {
+    return 0.85;
+  }
+
+  if (
+    aNorm.length >= 4 &&
+    bNorm.length >= 4 &&
+    (aNorm.includes(bNorm) || bNorm.includes(aNorm)) &&
+    tokenJaccard >= 0.5
+  ) {
+    return Math.max(tokenJaccard, 0.8);
+  }
+
+  return tokenJaccard;
+}
+
+function computeRowDiffs(
+  cells: Partial<Record<EpisodeSource, ClassifiedEpisode | null>>,
+  loadedSources: EpisodeSource[]
+): EpisodeRowDiffs {
+  if (loadedSources.length < 2) {
+    return {
+      hasMissing: false,
+      hasNumberMismatch: false,
+      hasTitleMismatch: false,
+      hasDateMismatch: false,
+      hasFinaleMismatch: false,
+      hasAnyDiff: false,
+    };
+  }
+
+  const present = loadedSources
+    .map(src => cells[src])
+    .filter((ep): ep is ClassifiedEpisode => Boolean(ep));
+
+  const hasMissing = present.length > 0 && present.length < loadedSources.length;
+
+  const numberKeys = new Set(present.map(ep => `${ep.s}:${ep.e}`));
+  const hasNumberMismatch = numberKeys.size > 1;
+
+  const titleKeys = new Set(
+    present.map(ep => normalizeEpisodeTitle(ep.title)).filter(Boolean)
+  );
+  const hasTitleMismatch = titleKeys.size > 1;
+
+  const dateKeys = new Set(present.map(ep => (ep.air || '').trim()).filter(Boolean));
+  const hasDateMismatch = dateKeys.size > 1;
+
+  const finaleKeys = new Set(present.map(ep => ep.finaleKind || 'standard'));
+  const hasFinaleMismatch = present.length >= 2 && finaleKeys.size > 1;
+
+  const hasAnyDiff =
+    hasMissing ||
+    hasNumberMismatch ||
+    hasDateMismatch ||
+    hasFinaleMismatch;
+
+  return {
+    hasMissing,
+    hasNumberMismatch,
+    hasTitleMismatch,
+    hasDateMismatch,
+    hasFinaleMismatch,
+    hasAnyDiff,
+  };
+}
+
+function buildRowsByNumbering(
+  sources: EpisodeSource[],
+  episodesBySource: Partial<Record<EpisodeSource, ClassifiedEpisode[]>>,
+  loadedSources: EpisodeSource[]
+): AlignedEpisodeRow[] {
+  const bucketMap = new Map<
+    string,
+    { s: number; e: number; cells: Partial<Record<EpisodeSource, ClassifiedEpisode | null>> }
+  >();
+
+  for (const src of sources) {
+    const list = episodesBySource[src] || [];
+    for (const ep of list) {
+      const key = `${ep.s}:${ep.e}`;
+      let bucket = bucketMap.get(key);
+      if (!bucket) {
+        bucket = { s: ep.s, e: ep.e, cells: {} };
+        bucketMap.set(key, bucket);
+      }
+      if (!bucket.cells[src]) {
+        bucket.cells[src] = ep;
+      }
+    }
+  }
+
+  return Array.from(bucketMap.entries())
+    .sort((a, b) => a[1].s - b[1].s || a[1].e - b[1].e)
+    .map(([key, bucket]) => {
+      const cells: Partial<Record<EpisodeSource, ClassifiedEpisode | null>> = {};
+      for (const src of sources) {
+        cells[src] = bucket.cells[src] ?? null;
+      }
+      return {
+        key: `num-${key}`,
+        sortSeason: bucket.s,
+        sortEpisode: bucket.e,
+        cells,
+        diffs: computeRowDiffs(cells, loadedSources),
+      };
+    });
+}
+
+function getCandidateNormTitles(ep: ClassifiedEpisode): string[] {
+  const norms = [normalizeEpisodeTitle(ep.title), normalizeEpisodeTitle(ep.englishTitle)].filter(
+    Boolean
+  );
+  return Array.from(new Set(norms));
+}
+
+function buildRowsByName(
+  sources: EpisodeSource[],
+  episodesBySource: Partial<Record<EpisodeSource, ClassifiedEpisode[]>>,
+  loadedSources: EpisodeSource[]
+): AlignedEpisodeRow[] {
+  interface NameBucket {
+    id: number;
+    normTitles: string[];
+    anchorSeason: number;
+    anchorEpisode: number;
+    cells: Partial<Record<EpisodeSource, ClassifiedEpisode | null>>;
+  }
+
+  const buckets: NameBucket[] = [];
+  let nextId = 1;
+
+  for (const src of sources) {
+    const list = episodesBySource[src] || [];
+    const usedBucketIds = new Set<number>();
+    const pendingFuzzy: Array<{ ep: ClassifiedEpisode; norms: string[] }> = [];
+
+    // Pass 1: exact normalized title match (against primary or English title)
+    for (const ep of list) {
+      const norms = getCandidateNormTitles(ep);
+      if (norms.length === 0) {
+        pendingFuzzy.push({ ep, norms });
+        continue;
+      }
+
+      const exactMatch = buckets.find(
+        b => !usedBucketIds.has(b.id) && norms.some(n => b.normTitles.includes(n))
+      );
+      if (exactMatch) {
+        exactMatch.cells[src] = ep;
+        for (const n of norms) {
+          if (!exactMatch.normTitles.includes(n)) exactMatch.normTitles.push(n);
+        }
+        usedBucketIds.add(exactMatch.id);
+      } else {
+        pendingFuzzy.push({ ep, norms });
+      }
+    }
+
+    // Pass 2: high-confidence fuzzy title match
+    for (const { ep, norms } of pendingFuzzy) {
+      let bestBucket: NameBucket | null = null;
+      let bestScore = 0;
+
+      if (norms.length > 0) {
+        for (const b of buckets) {
+          if (usedBucketIds.has(b.id) || b.normTitles.length === 0) continue;
+          let maxSim = 0;
+          for (const epNorm of norms) {
+            for (const bNorm of b.normTitles) {
+              const sim = titleSimilarity(epNorm, bNorm);
+              if (sim > maxSim) maxSim = sim;
+            }
+          }
+          if (maxSim >= 0.72) {
+            // Slight tie-breaker bonus for matching season
+            const seasonBonus = b.anchorSeason === ep.s ? 0.05 : 0;
+            const totalScore = maxSim + seasonBonus;
+            if (totalScore > bestScore) {
+              bestScore = totalScore;
+              bestBucket = b;
+            }
+          }
+        }
+      }
+
+      if (bestBucket) {
+        bestBucket.cells[src] = ep;
+        for (const n of norms) {
+          if (!bestBucket.normTitles.includes(n)) bestBucket.normTitles.push(n);
+        }
+        usedBucketIds.add(bestBucket.id);
+      } else {
+        const created: NameBucket = {
+          id: nextId++,
+          normTitles: [...norms],
+          anchorSeason: ep.s,
+          anchorEpisode: ep.e,
+          cells: { [src]: ep },
+        };
+        buckets.push(created);
+        usedBucketIds.add(created.id);
+      }
+    }
+  }
+
+  return buckets
+    .map(bucket => {
+      const cells: Partial<Record<EpisodeSource, ClassifiedEpisode | null>> = {};
+      let primaryEp: ClassifiedEpisode | null = null;
+      for (const src of sources) {
+        const ep = bucket.cells[src] ?? null;
+        cells[src] = ep;
+        if (!primaryEp && ep) {
+          primaryEp = ep;
+        }
+      }
+      const sortSeason = primaryEp ? primaryEp.s : bucket.anchorSeason;
+      const sortEpisode = primaryEp ? primaryEp.e : bucket.anchorEpisode;
+
+      return {
+        key: `name-${bucket.id}`,
+        sortSeason,
+        sortEpisode,
+        cells,
+        diffs: computeRowDiffs(cells, loadedSources),
+      };
+    })
+    .sort((a, b) => a.sortSeason - b.sortSeason || a.sortEpisode - b.sortEpisode);
+}
+
+function buildRowsByDate(
+  sources: EpisodeSource[],
+  episodesBySource: Partial<Record<EpisodeSource, ClassifiedEpisode[]>>,
+  loadedSources: EpisodeSource[]
+): AlignedEpisodeRow[] {
+  interface DateBucket {
+    id: number;
+    air: string;
+    anchorSeason: number;
+    anchorEpisode: number;
+    cells: Partial<Record<EpisodeSource, ClassifiedEpisode | null>>;
+  }
+
+  const buckets: DateBucket[] = [];
+  let nextId = 1;
+
+  for (const src of sources) {
+    const list = episodesBySource[src] || [];
+    const usedBucketIds = new Set<number>();
+
+    for (const ep of list) {
+      const air = ep.air.trim();
+      let matched: DateBucket | undefined;
+
+      if (air) {
+        // Match first available bucket on the same date (supports same-day double episodes in order)
+        matched = buckets.find(b => !usedBucketIds.has(b.id) && b.air === air);
+      }
+
+      if (matched) {
+        matched.cells[src] = ep;
+        usedBucketIds.add(matched.id);
+      } else {
+        const created: DateBucket = {
+          id: nextId++,
+          air,
+          anchorSeason: ep.s,
+          anchorEpisode: ep.e,
+          cells: { [src]: ep },
+        };
+        buckets.push(created);
+        usedBucketIds.add(created.id);
+      }
+    }
+  }
+
+  return buckets
+    .map(bucket => {
+      const cells: Partial<Record<EpisodeSource, ClassifiedEpisode | null>> = {};
+      let primaryEp: ClassifiedEpisode | null = null;
+      for (const src of sources) {
+        const ep = bucket.cells[src] ?? null;
+        cells[src] = ep;
+        if (!primaryEp && ep) {
+          primaryEp = ep;
+        }
+      }
+      const sortSeason = primaryEp ? primaryEp.s : bucket.anchorSeason;
+      const sortEpisode = primaryEp ? primaryEp.e : bucket.anchorEpisode;
+
+      return {
+        key: `date-${bucket.id}`,
+        sortSeason,
+        sortEpisode,
+        cells,
+        diffs: computeRowDiffs(cells, loadedSources),
+      };
+    })
+    .sort((a, b) => a.sortSeason - b.sortSeason || a.sortEpisode - b.sortEpisode);
+}
+
+export function alignEpisodesAcrossSources(options: {
+  sources: EpisodeSource[];
+  episodesBySource: Partial<Record<EpisodeSource, ClassifiedEpisode[]>>;
+  loadedSources: EpisodeSource[];
+  syncMode: EpisodeSyncMode;
+  query: string;
+  season: string;
+}): {
+  allRowsCount: number;
+  seasonScopedCount: number;
+  filteredRows: AlignedEpisodeRow[];
+  diffRowsCount: number;
+  groupedBySeason: AlignedSeasonGroup[];
+} {
+  const orderedSources = sortSourcesCanonical(options.sources);
+  const loadedSet = new Set(options.loadedSources);
+  const activeLoaded = orderedSources.filter(s => loadedSet.has(s));
+
+  let rows: AlignedEpisodeRow[];
+  if (options.syncMode === 'name') {
+    rows = buildRowsByName(orderedSources, options.episodesBySource, activeLoaded);
+  } else if (options.syncMode === 'date') {
+    rows = buildRowsByDate(orderedSources, options.episodesBySource, activeLoaded);
+  } else {
+    rows = buildRowsByNumbering(orderedSources, options.episodesBySource, activeLoaded);
+  }
+
+  const seasonScoped =
+    options.season === 'all'
+      ? rows
+      : rows.filter(row => {
+          const present = orderedSources
+            .map(src => row.cells[src])
+            .filter((ep): ep is ClassifiedEpisode => Boolean(ep));
+          return present.some(ep => String(ep.s) === String(options.season));
+        });
+
+  const cleanQuery = options.query.trim();
+  const filteredRows = cleanQuery
+    ? seasonScoped.filter(row =>
+        orderedSources.some(src => {
+          const ep = row.cells[src];
+          return ep ? episodeMatchesQuery(ep, cleanQuery) : false;
+        })
+      )
+    : seasonScoped;
+
+  const groupMap = new Map<number, AlignedEpisodeRow[]>();
+  for (const row of filteredRows) {
+    const groupSeason =
+      options.season !== 'all' ? Number(options.season) : row.sortSeason;
+    const list = groupMap.get(groupSeason);
+    if (list) {
+      list.push(row);
+    } else {
+      groupMap.set(groupSeason, [row]);
+    }
+  }
+
+  const groupedBySeason = Array.from(groupMap.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([season, seasonRows]) => ({
+      season,
+      rows: seasonRows,
+    }));
+
+  const diffRowsCount = filteredRows.filter(r => r.diffs.hasAnyDiff).length;
+
+  return {
+    allRowsCount: rows.length,
+    seasonScopedCount: seasonScoped.length,
+    filteredRows,
+    diffRowsCount,
+    groupedBySeason,
+  };
+}

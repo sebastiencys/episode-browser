@@ -1,4 +1,13 @@
 export type FinaleKind = 'series_finale' | 'season_finale' | 'mid_season_finale';
+export type EpisodeSource = 'tmdb' | 'tvdb' | 'imdb';
+export type TvdbSeasonType = 'default' | 'official' | 'dvd' | 'absolute';
+export type EpisodeSyncMode = 'numbering' | 'name' | 'date';
+export type TitleLanguage = 'fr' | 'en';
+
+export interface ServerSourcesStatus {
+  tvdbConfiguredOnServer: boolean;
+  omdbConfiguredOnServer: boolean;
+}
 
 export interface TmdbGenre {
   id?: number;
@@ -51,18 +60,24 @@ export interface TmdbShowDetails extends TmdbShowSummary {
   seasons?: TmdbSeasonSummary[];
   next_episode_to_air?: TmdbEpisodeRef | null;
   last_episode_to_air?: TmdbEpisodeRef | null;
+  language?: TitleLanguage;
+  englishName?: string;
 }
 
 export interface RawEpisode {
   s: number;
   e: number;
   title: string;
+  englishTitle?: string;
   overview: string;
   air: string;
   rating: number;
   votes: number;
   still: string;
   episodeType?: string;
+  episodeId?: string | number;
+  externalUrl?: string;
+  language?: TitleLanguage;
 }
 
 export interface ClassifiedEpisode extends RawEpisode {

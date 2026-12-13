@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { EpisodeComparisonList } from './components/EpisodeComparisonList';
 import { EpisodeControls } from './components/EpisodeControls';
 import { EpisodeList } from './components/EpisodeList';
 import { Header } from './components/Header';
@@ -7,17 +8,35 @@ import { ShowHeaderCard } from './components/ShowHeaderCard';
 import { ShowSearchView } from './components/ShowSearchView';
 import { findDemoShowById, type DemoShowBundle } from './data/demoShows';
 import { useLocalStorageState } from './hooks/useLocalStorageState';
-import { fetchTmdbShowWithEpisodes, searchTmdbShows } from './services/tmdbApi';
+import {
+  fetchImdbEpisodesViaProxy,
+  fetchServerSourcesStatus,
+  fetchTmdbShowWithEpisodes,
+  fetchTvdbEpisodesViaProxy,
+  searchTmdbShows,
+} from './services/tmdbApi';
 import type {
   ClassifiedEpisode,
+  EpisodeSource,
+  EpisodeSyncMode,
+  RawEpisode,
   RecentShowEntry,
+  ServerSourcesStatus,
+  TitleLanguage,
+  TmdbSeasonSummary,
   TmdbShowDetails,
   TmdbShowSummary,
+  TvdbSeasonType,
 } from './types/tmdb';
 import { filterEpisodes, normalizeGenres } from './utils/episodeSearch';
+import { alignEpisodesAcrossSources, sortSourcesCanonical } from './utils/episodeSync';
 import { classifyEpisodesWithFinales } from './utils/finaleDetector';
 
 const STORAGE_KEY = 'tmdb_api_key';
+const TVDB_KEY_STORAGE_KEY = 'tvdb_api_key';
+const TVDB_PIN_STORAGE_KEY = 'tvdb_pin';
+const OMDB_KEY_STORAGE_KEY = 'omdb_api_key';
+const INCLUDE_EN_STORAGE_KEY = 'tmdb_include_english_titles';
 const COLLAPSED_STORAGE_KEY = 'tmdb_seasons_collapsed';
 const RECENT_SEARCHES_KEY = 'tmdb_recent_searches';
 const RECENT_SHOWS_KEY = 'tmdb_recent_shows';
@@ -33,6 +52,34 @@ export default function App() {
     '',
     raw => raw,
     val => val
+  );
+
+  const [tvdbApiKey, setTvdbApiKey] = useLocalStorageState<string>(
+    TVDB_KEY_STORAGE_KEY,
+    '',
+    raw => raw,
+    val => val
+  );
+
+  const [tvdbPin, setTvdbPin] = useLocalStorageState<string>(
+    TVDB_PIN_STORAGE_KEY,
+    '',
+    raw => raw,
+    val => val
+  );
+
+  const [omdbApiKey, setOmdbApiKey] = useLocalStorageState<string>(
+    OMDB_KEY_STORAGE_KEY,
+    '',
+    raw => raw,
+    val => val
+  );
+
+  const [includeEnglishTitles, setIncludeEnglishTitles] = useLocalStorageState<boolean>(
+    INCLUDE_EN_STORAGE_KEY,
+    false,
+    raw => raw === 'true',
+    val => String(val)
   );
 
   const [seasonsCollapsedPreference, setSeasonsCollapsedPreference] =
@@ -102,6 +149,12 @@ export default function App() {
     }
   );
 
+  const [serverSourcesStatus, setServerSourcesStatus] = useState<ServerSourcesStatus>({
+    tvdbConfiguredOnServer: false,
+    omdbConfiguredOnServer: false,
+  });
+  const [showSourceSettings, setShowSourceSettings] = useState(false);
+
   const [errorMsg, setErrorMsg] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearching, setIsSearching] = useState(false);
@@ -109,13 +162,28 @@ export default function App() {
   const [searchResults, setSearchResults] = useState<TmdbShowSummary[]>([]);
 
   const [activeShow, setActiveShow] = useState<TmdbShowDetails | null>(null);
-  const [allEpisodes, setAllEpisodes] = useState<ClassifiedEpisode[]>([]);
+  const activeShowIdRef = useRef<number | null>(null);
+  const [tmdbEpisodes, setTmdbEpisodes] = useState<ClassifiedEpisode[]>([]);
+  const [sourceCache, setSourceCache] = useState<Record<string, ClassifiedEpisode[]>>({});
+  const [sourceLanguageCache, setSourceLanguageCache] = useState<Record<string, TitleLanguage>>({});
+  const [selectedSources, setSelectedSources] = useState<EpisodeSource[]>(['tmdb']);
+  const [syncMode, setSyncMode] = useState<EpisodeSyncMode>('numbering');
+  const [tvdbSeasonType, setTvdbSeasonType] = useState<TvdbSeasonType>('default');
+  const [sourceLoading, setSourceLoading] = useState<Partial<Record<EpisodeSource, boolean>>>({});
+  const [sourceErrors, setSourceErrors] = useState<Partial<Record<EpisodeSource, string>>>({});
+
   const [isLoadingShow, setIsLoadingShow] = useState(false);
   const [isDemoMode, setIsDemoMode] = useState(false);
 
   const [epQuery, setEpQuery] = useState('');
   const [selectedSeason, setSelectedSeason] = useState('all');
   const [collapseEpoch, setCollapseEpoch] = useState(0);
+
+  useEffect(() => {
+    fetchServerSourcesStatus()
+      .then(status => setServerSourcesStatus(status))
+      .catch(() => {});
+  }, []);
 
   const addRecentSearch = useCallback(
     (term: string) => {
@@ -168,15 +236,25 @@ export default function App() {
   );
 
   const openLoadedBundle = useCallback(
-    (
-      show: TmdbShowDetails,
-      rawEpisodes: Parameters<typeof classifyEpisodesWithFinales>[0],
-      demo: boolean
-    ) => {
-      const classified = classifyEpisodesWithFinales(rawEpisodes, show);
-      addRecentShow(show);
-      setActiveShow(show);
-      setAllEpisodes(classified);
+    (show: TmdbShowDetails, rawEpisodes: RawEpisode[], demo: boolean) => {
+      const resolvedLang: TitleLanguage = demo ? 'fr' : show.language || 'fr';
+      const showWithLang: TmdbShowDetails = { ...show, language: resolvedLang };
+      const episodesWithLang = rawEpisodes.map(ep => ({
+        ...ep,
+        language: ep.language || resolvedLang,
+      }));
+      const classified = classifyEpisodesWithFinales(episodesWithLang, showWithLang);
+      addRecentShow(showWithLang);
+      activeShowIdRef.current = showWithLang.id;
+      setActiveShow(showWithLang);
+      setTmdbEpisodes(classified);
+      setSourceCache({});
+      setSourceLanguageCache({});
+      setSelectedSources(['tmdb']);
+      setSyncMode('numbering');
+      setTvdbSeasonType('default');
+      setSourceErrors({});
+      setSourceLoading({});
       setIsDemoMode(demo);
       setEpQuery('');
       setSelectedSeason('all');
@@ -205,7 +283,8 @@ export default function App() {
       }
 
       if (!apiKey) {
-        setErrorMsg("Entrez votre clé API TMDB d'abord.");
+        setErrorMsg("Entrez votre clé API TMDB dans Paramètres d'abord.");
+        setShowSourceSettings(true);
         return;
       }
 
@@ -215,7 +294,11 @@ export default function App() {
 
       setIsLoadingShow(true);
       try {
-        const { show, episodes } = await fetchTmdbShowWithEpisodes(id, apiKey);
+        const { show, episodes } = await fetchTmdbShowWithEpisodes(
+          id,
+          apiKey,
+          includeEnglishTitles
+        );
         openLoadedBundle(show, episodes, false);
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Erreur lors du chargement TMDB';
@@ -224,7 +307,7 @@ export default function App() {
         setIsLoadingShow(false);
       }
     },
-    [apiKey, addRecentShow, handleLoadDemoShow, openLoadedBundle]
+    [apiKey, addRecentShow, handleLoadDemoShow, includeEnglishTitles, openLoadedBundle]
   );
 
   const handleRunSearch = useCallback(
@@ -238,7 +321,8 @@ export default function App() {
       }
 
       if (!apiKey) {
-        setErrorMsg("Entrez votre clé API TMDB d'abord.");
+        setErrorMsg("Entrez votre clé API TMDB dans Paramètres d'abord.");
+        setShowSourceSettings(true);
         return;
       }
 
@@ -248,7 +332,7 @@ export default function App() {
       setHasSearched(true);
 
       try {
-        const results = await searchTmdbShows(q, apiKey);
+        const results = await searchTmdbShows(q, apiKey, 'fr');
         if (results.length === 1) {
           setIsSearching(false);
           await handleLoadShowById(results[0].id, results[0]);
@@ -267,8 +351,15 @@ export default function App() {
   );
 
   const handleGoBack = useCallback(() => {
+    activeShowIdRef.current = null;
     setActiveShow(null);
-    setAllEpisodes([]);
+    setTmdbEpisodes([]);
+    setSourceCache({});
+    setSourceLanguageCache({});
+    setSelectedSources(['tmdb']);
+    setSyncMode('numbering');
+    setSourceErrors({});
+    setSourceLoading({});
     setIsDemoMode(false);
     setSearchResults([]);
     setSearchQuery('');
@@ -277,6 +368,223 @@ export default function App() {
     setSelectedSeason('all');
     setErrorMsg('');
   }, []);
+
+  const loadExternalSource = useCallback(
+    async (
+      source: EpisodeSource,
+      seasonType: TvdbSeasonType,
+      options?: {
+        force?: boolean;
+        includeEnglish?: boolean;
+        overrideKeys?: { tvdbApiKey?: string; tvdbPin?: string; omdbApiKey?: string };
+      }
+    ) => {
+      if (!activeShow || source === 'tmdb') return;
+      const showId = activeShow.id;
+      const effectiveIncludeEn = options?.includeEnglish ?? includeEnglishTitles;
+      const cacheKey =
+        source === 'tvdb'
+          ? `${showId}:tvdb:${seasonType}:${effectiveIncludeEn ? 'fr+en' : 'fr'}`
+          : `${showId}:imdb`;
+
+      if (!options?.force && !options?.overrideKeys && sourceCache[cacheKey]) {
+        setSourceErrors(prev => ({ ...prev, [source]: '' }));
+        setSourceLoading(prev => ({ ...prev, [source]: false }));
+        return;
+      }
+
+      setSourceErrors(prev => ({ ...prev, [source]: '' }));
+      setSourceLoading(prev => ({ ...prev, [source]: true }));
+
+      try {
+        if (source === 'tvdb') {
+          const tvdbId = activeShow.external_ids?.tvdb_id;
+          if (!tvdbId) {
+            throw new Error('Identifiant TVDB indisponible pour cette série.');
+          }
+          const result = await fetchTvdbEpisodesViaProxy({
+            tvdbId,
+            seasonType,
+            includeEnglish: effectiveIncludeEn,
+            apiKey: (options?.overrideKeys?.tvdbApiKey ?? tvdbApiKey) || undefined,
+            pin: (options?.overrideKeys?.tvdbPin ?? tvdbPin) || undefined,
+          });
+          if (activeShowIdRef.current !== showId) return;
+          const episodesWithLang = result.episodes.map(ep => ({
+            ...ep,
+            language: ep.language || result.language,
+          }));
+          const classified = classifyEpisodesWithFinales(episodesWithLang, {
+            status: activeShow.status,
+            next_episode_to_air: activeShow.next_episode_to_air,
+          });
+          setSourceCache(prev => ({ ...prev, [cacheKey]: classified }));
+          setSourceLanguageCache(prev => ({ ...prev, [cacheKey]: result.language }));
+        } else {
+          const imdbId = activeShow.external_ids?.imdb_id;
+          if (!imdbId) {
+            throw new Error('Identifiant IMDb indisponible pour cette série.');
+          }
+          const tmdbSeasons = (activeShow.seasons || [])
+            .map(s => s.season_number)
+            .filter(n => n > 0);
+          const result = await fetchImdbEpisodesViaProxy({
+            imdbId,
+            seasons: tmdbSeasons,
+            apiKey: (options?.overrideKeys?.omdbApiKey ?? omdbApiKey) || undefined,
+          });
+          if (activeShowIdRef.current !== showId) return;
+          const episodesWithLang = result.episodes.map(ep => ({
+            ...ep,
+            language: ep.language || result.language,
+          }));
+          const classified = classifyEpisodesWithFinales(episodesWithLang, {
+            status: activeShow.status,
+            next_episode_to_air: activeShow.next_episode_to_air,
+          });
+          setSourceCache(prev => ({ ...prev, [cacheKey]: classified }));
+          setSourceLanguageCache(prev => ({ ...prev, [cacheKey]: result.language }));
+        }
+      } catch (err) {
+        if (activeShowIdRef.current !== showId) return;
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Impossible de charger les épisodes depuis cette source.';
+        setSourceErrors(prev => ({ ...prev, [source]: message }));
+      } finally {
+        if (activeShowIdRef.current === showId) {
+          setSourceLoading(prev => ({ ...prev, [source]: false }));
+        }
+      }
+    },
+    [activeShow, includeEnglishTitles, omdbApiKey, sourceCache, tvdbApiKey, tvdbPin]
+  );
+
+  const reloadTmdbInPlace = useCallback(
+    async (showId: number, key: string, withEnglish: boolean) => {
+      setSourceLoading(prev => ({ ...prev, tmdb: true }));
+      setSourceErrors(prev => ({ ...prev, tmdb: '' }));
+      try {
+        const { show, episodes } = await fetchTmdbShowWithEpisodes(showId, key, withEnglish);
+        if (activeShowIdRef.current !== showId) return;
+        const classified = classifyEpisodesWithFinales(episodes, show);
+        setActiveShow(show);
+        setTmdbEpisodes(classified);
+        setIsDemoMode(false);
+        addRecentShow(show);
+      } catch (err) {
+        if (activeShowIdRef.current !== showId) return;
+        const message = err instanceof Error ? err.message : 'Erreur lors du chargement TMDB';
+        setSourceErrors(prev => ({ ...prev, tmdb: message }));
+      } finally {
+        if (activeShowIdRef.current === showId) {
+          setSourceLoading(prev => ({ ...prev, tmdb: false }));
+        }
+      }
+    },
+    [addRecentShow]
+  );
+
+  const handleToggleSource = useCallback(
+    (source: EpisodeSource) => {
+      setSelectedSources(prev => {
+        const exists = prev.includes(source);
+        if (exists) {
+          if (prev.length <= 1) return prev;
+          return prev.filter(item => item !== source);
+        }
+        return sortSourcesCanonical([...prev, source]);
+      });
+      if (!selectedSources.includes(source) && source !== 'tmdb') {
+        void loadExternalSource(source, tvdbSeasonType);
+      }
+    },
+    [loadExternalSource, selectedSources, tvdbSeasonType]
+  );
+
+  const handleRemoveSource = useCallback((source: EpisodeSource) => {
+    setSelectedSources(prev => {
+      if (prev.length <= 1) return prev;
+      return prev.filter(item => item !== source);
+    });
+  }, []);
+
+  const handleToggleIncludeEnglishTitles = useCallback(
+    (nextEnabled: boolean) => {
+      if (nextEnabled === includeEnglishTitles) return;
+      setIncludeEnglishTitles(nextEnabled);
+      if (!activeShow) return;
+
+      if (nextEnabled && apiKey && !isDemoMode) {
+        const alreadyHasEn = tmdbEpisodes.some(ep => Boolean(ep.englishTitle));
+        if (!alreadyHasEn) {
+          void reloadTmdbInPlace(activeShow.id, apiKey, true);
+        }
+      }
+      if (selectedSources.includes('tvdb')) {
+        void loadExternalSource('tvdb', tvdbSeasonType, { includeEnglish: nextEnabled });
+      }
+    },
+    [
+      activeShow,
+      apiKey,
+      includeEnglishTitles,
+      isDemoMode,
+      loadExternalSource,
+      reloadTmdbInPlace,
+      selectedSources,
+      setIncludeEnglishTitles,
+      tmdbEpisodes,
+      tvdbSeasonType,
+    ]
+  );
+
+  const handleSaveAllKeys = useCallback(
+    (keys: {
+      apiKey: string;
+      tvdbApiKey: string;
+      tvdbPin: string;
+      omdbApiKey: string;
+    }) => {
+      const tmdbKeyChanged = keys.apiKey !== apiKey;
+      setApiKey(keys.apiKey);
+      setTvdbApiKey(keys.tvdbApiKey);
+      setTvdbPin(keys.tvdbPin);
+      setOmdbApiKey(keys.omdbApiKey);
+      setErrorMsg('');
+      setSourceCache({});
+      setSourceLanguageCache({});
+      setSourceErrors({});
+      if (activeShow) {
+        if (keys.apiKey && (!isDemoMode || tmdbKeyChanged)) {
+          void reloadTmdbInPlace(activeShow.id, keys.apiKey, includeEnglishTitles);
+        }
+        for (const src of selectedSources) {
+          if (src !== 'tmdb') {
+            void loadExternalSource(src, tvdbSeasonType, {
+              force: true,
+              overrideKeys: keys,
+            });
+          }
+        }
+      }
+    },
+    [
+      activeShow,
+      apiKey,
+      includeEnglishTitles,
+      isDemoMode,
+      loadExternalSource,
+      reloadTmdbInPlace,
+      selectedSources,
+      setApiKey,
+      setOmdbApiKey,
+      setTvdbApiKey,
+      setTvdbPin,
+      tvdbSeasonType,
+    ]
+  );
 
   const handleTogglePinShow = useCallback(
     (id: number) => {
@@ -310,47 +618,179 @@ export default function App() {
     setPinnedShows([]);
   }, [setRecentShows, setPinnedShows]);
 
-  const regularSeasons = useMemo(
-    () => (activeShow?.seasons || []).filter(s => s.season_number > 0),
-    [activeShow]
+  const effectiveTmdbEpisodes = useMemo<ClassifiedEpisode[]>(() => {
+    if (includeEnglishTitles) return tmdbEpisodes;
+    return tmdbEpisodes.map(ep => (ep.englishTitle ? { ...ep, englishTitle: undefined } : ep));
+  }, [includeEnglishTitles, tmdbEpisodes]);
+
+  const episodesBySource = useMemo<Partial<Record<EpisodeSource, ClassifiedEpisode[]>>>(() => {
+    if (!activeShow) return {};
+    const tvdbKey = `${activeShow.id}:tvdb:${tvdbSeasonType}:${includeEnglishTitles ? 'fr+en' : 'fr'}`;
+    const imdbKey = `${activeShow.id}:imdb`;
+    return {
+      tmdb: effectiveTmdbEpisodes,
+      tvdb: sourceCache[tvdbKey],
+      imdb: sourceCache[imdbKey],
+    };
+  }, [activeShow, effectiveTmdbEpisodes, includeEnglishTitles, sourceCache, tvdbSeasonType]);
+
+  const sourceLanguages = useMemo<Partial<Record<EpisodeSource, TitleLanguage>>>(() => {
+    if (!activeShow) return {};
+    const tvdbKey = `${activeShow.id}:tvdb:${tvdbSeasonType}:${includeEnglishTitles ? 'fr+en' : 'fr'}`;
+    const imdbKey = `${activeShow.id}:imdb`;
+    return {
+      tmdb: activeShow.language || 'fr',
+      tvdb: sourceLanguageCache[tvdbKey] || 'fr',
+      imdb: sourceLanguageCache[imdbKey] || 'en',
+    };
+  }, [activeShow, includeEnglishTitles, sourceLanguageCache, tvdbSeasonType]);
+
+  const loadedSources = useMemo<EpisodeSource[]>(() => {
+    return selectedSources.filter(src => {
+      if (src === 'tmdb') return Boolean(activeShow && !sourceLoading.tmdb && !sourceErrors.tmdb);
+      return Boolean(episodesBySource[src] && !sourceLoading[src] && !sourceErrors[src]);
+    });
+  }, [activeShow, episodesBySource, selectedSources, sourceErrors, sourceLoading]);
+
+  const episodesCountBySource = useMemo<Partial<Record<EpisodeSource, number>>>(
+    () => ({
+      tmdb: episodesBySource.tmdb?.length ?? 0,
+      tvdb: episodesBySource.tvdb?.length ?? 0,
+      imdb: episodesBySource.imdb?.length ?? 0,
+    }),
+    [episodesBySource]
   );
 
-  const { seasonScopedCount, filtered, groupedBySeason } = useMemo(
+  const primarySource = selectedSources[0] || 'tmdb';
+  const isSingleMode = selectedSources.length === 1;
+  const singleSourceEpisodes = episodesBySource[primarySource] || [];
+
+  const regularSeasons = useMemo<TmdbSeasonSummary[]>(() => {
+    const seasonSet = new Set<number>();
+    for (const src of selectedSources) {
+      const eps = episodesBySource[src] || [];
+      for (const ep of eps) {
+        if (ep.s > 0) seasonSet.add(ep.s);
+      }
+    }
+    if (seasonSet.size > 0) {
+      return Array.from(seasonSet)
+        .sort((a, b) => a - b)
+        .map(n => ({ season_number: n }));
+    }
+    return (activeShow?.seasons || []).filter(s => s.season_number > 0);
+  }, [activeShow, episodesBySource, selectedSources]);
+
+  // Keep selectedSeason valid when switching sources/orders
+  useEffect(() => {
+    if (selectedSeason === 'all') return;
+    const stillExists = regularSeasons.some(s => String(s.season_number) === selectedSeason);
+    if (!stillExists) {
+      setSelectedSeason('all');
+    }
+  }, [regularSeasons, selectedSeason]);
+
+  const singleFilterResult = useMemo(
     () =>
-      filterEpisodes(allEpisodes, {
+      filterEpisodes(singleSourceEpisodes, {
         query: epQuery,
         season: selectedSeason,
         onlyFinales: false,
       }),
-    [allEpisodes, epQuery, selectedSeason]
+    [epQuery, selectedSeason, singleSourceEpisodes]
   );
 
+  const comparisonResult = useMemo(
+    () =>
+      alignEpisodesAcrossSources({
+        sources: selectedSources,
+        episodesBySource,
+        loadedSources,
+        syncMode,
+        query: epQuery,
+        season: selectedSeason,
+      }),
+    [epQuery, episodesBySource, loadedSources, selectedSeason, selectedSources, syncMode]
+  );
+
+  const headerEpisodeCount = useMemo(() => {
+    if (isSingleMode) return singleSourceEpisodes.length;
+    if (selectedSources.includes('tmdb')) return episodesBySource.tmdb?.length ?? 0;
+    const firstLoaded = loadedSources[0];
+    return firstLoaded ? episodesBySource[firstLoaded]?.length ?? 0 : 0;
+  }, [episodesBySource, isSingleMode, loadedSources, selectedSources, singleSourceEpisodes.length]);
+
   const countLabel = useMemo(() => {
-    const scopeLabel =
-      selectedSeason === 'all'
-        ? `${allEpisodes.length} épisodes`
-        : `${seasonScopedCount} épisodes (Saison ${selectedSeason})`;
-    if (epQuery.trim()) {
-      return `${filtered.length} résultat${filtered.length !== 1 ? 's' : ''} sur ${scopeLabel}`;
+    if (isSingleMode) {
+      if (sourceLoading[primarySource]) return 'Chargement...';
+      if (sourceErrors[primarySource]) return 'Source indisponible';
+      const scopeLabel =
+        selectedSeason === 'all'
+          ? `${singleSourceEpisodes.length} épisodes`
+          : `${singleFilterResult.seasonScopedCount} épisodes (Saison ${selectedSeason})`;
+      if (epQuery.trim()) {
+        return `${singleFilterResult.filtered.length} résultat${singleFilterResult.filtered.length !== 1 ? 's' : ''} sur ${scopeLabel}`;
+      }
+      return scopeLabel;
     }
-    return scopeLabel;
-  }, [allEpisodes.length, epQuery, filtered.length, seasonScopedCount, selectedSeason]);
+
+    const totalRows = comparisonResult.allRowsCount;
+    const shownRows = comparisonResult.filteredRows.length;
+    const diffCount = comparisonResult.diffRowsCount;
+    const baseLabel = epQuery.trim()
+      ? `${shownRows} ligne${shownRows !== 1 ? 's' : ''} sur ${comparisonResult.seasonScopedCount}`
+      : selectedSeason === 'all'
+        ? `${totalRows} ligne${totalRows !== 1 ? 's' : ''} alignée${totalRows !== 1 ? 's' : ''}`
+        : `${shownRows} ligne${shownRows !== 1 ? 's' : ''} (Saison ${selectedSeason})`;
+
+    if (loadedSources.length >= 2 && diffCount > 0) {
+      return `${baseLabel} · ${diffCount} écart${diffCount > 1 ? 's' : ''}`;
+    }
+    return baseLabel;
+  }, [
+    comparisonResult.allRowsCount,
+    comparisonResult.diffRowsCount,
+    comparisonResult.filteredRows.length,
+    comparisonResult.seasonScopedCount,
+    epQuery,
+    isSingleMode,
+    loadedSources.length,
+    primarySource,
+    selectedSeason,
+    singleFilterResult.filtered.length,
+    singleFilterResult.seasonScopedCount,
+    singleSourceEpisodes.length,
+    sourceErrors,
+    sourceLoading,
+  ]);
 
   const isCleanHomeView =
     !activeShow && !isLoadingShow && !isSearching && !hasSearched && searchQuery.trim() === '';
+
+  const mainContainerWidthClass =
+    activeShow && selectedSources.length >= 3
+      ? 'max-w-[1440px]'
+      : activeShow && selectedSources.length === 2
+        ? 'max-w-7xl'
+        : 'max-w-6xl';
 
   return (
     <div className="min-h-screen bg-[#0d0d10] text-[#e6e7ef]">
       <Header
         apiKey={apiKey}
-        onSaveApiKey={key => {
-          setApiKey(key);
-          setErrorMsg('');
-        }}
+        tvdbApiKey={tvdbApiKey}
+        tvdbPin={tvdbPin}
+        omdbApiKey={omdbApiKey}
+        includeEnglishTitles={includeEnglishTitles}
+        onToggleIncludeEnglishTitles={handleToggleIncludeEnglishTitles}
+        onSaveAllKeys={handleSaveAllKeys}
+        serverSourcesStatus={serverSourcesStatus}
+        showSourceSettings={showSourceSettings}
+        onToggleSourceSettings={setShowSourceSettings}
         onGoHome={handleGoBack}
       />
 
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-5">
+      <main className={`${mainContainerWidthClass} mx-auto px-4 sm:px-6 py-6 space-y-5 transition-[max-width]`}>
         {errorMsg && (
           <div
             role="alert"
@@ -435,8 +875,12 @@ export default function App() {
 
             <ShowHeaderCard
               show={activeShow}
-              totalEpisodes={allEpisodes.length}
+              totalEpisodes={headerEpisodeCount}
               isDemoMode={isDemoMode}
+              selectedSources={selectedSources}
+              sourceLanguages={sourceLanguages}
+              includeEnglishTitles={includeEnglishTitles}
+              tvdbSeasonType={tvdbSeasonType}
               onBack={handleGoBack}
             />
 
@@ -457,20 +901,77 @@ export default function App() {
                 setCollapseEpoch(e => e + 1);
               }}
               countLabel={countLabel}
-            />
-
-            <EpisodeList
-              showId={activeShow.id}
-              groupedBySeason={groupedBySeason}
-              query={epQuery}
-              forceExpandAll={epQuery.trim() !== '' || selectedSeason !== 'all'}
-              seasonsCollapsedPreference={seasonsCollapsedPreference}
-              collapseEpoch={collapseEpoch}
-              onResetFilters={() => {
-                setEpQuery('');
-                setSelectedSeason('all');
+              selectedSources={selectedSources}
+              onToggleSource={handleToggleSource}
+              syncMode={syncMode}
+              onSyncModeChange={setSyncMode}
+              hasTvdbId={Boolean(activeShow.external_ids?.tvdb_id)}
+              hasImdbId={Boolean(activeShow.external_ids?.imdb_id)}
+              tvdbSeasonType={tvdbSeasonType}
+              onTvdbSeasonTypeChange={nextOrder => {
+                setTvdbSeasonType(nextOrder);
+                if (selectedSources.includes('tvdb')) {
+                  void loadExternalSource('tvdb', nextOrder);
+                }
               }}
             />
+
+            {isSingleMode ? (
+              <EpisodeList
+                showId={activeShow.id}
+                activeSource={primarySource}
+                tvdbId={activeShow.external_ids?.tvdb_id}
+                imdbId={activeShow.external_ids?.imdb_id}
+                includeEnglishTitles={includeEnglishTitles}
+                groupedBySeason={singleFilterResult.groupedBySeason}
+                query={epQuery}
+                forceExpandAll={epQuery.trim() !== '' || selectedSeason !== 'all'}
+                seasonsCollapsedPreference={seasonsCollapsedPreference}
+                collapseEpoch={collapseEpoch}
+                isLoadingSource={Boolean(sourceLoading[primarySource])}
+                sourceError={sourceErrors[primarySource] || ''}
+                onOpenSourceSettings={() => setShowSourceSettings(true)}
+                onFallbackToTmdb={() => {
+                  setSelectedSources(['tmdb']);
+                }}
+                onResetFilters={() => {
+                  setEpQuery('');
+                  setSelectedSeason('all');
+                }}
+              />
+            ) : (
+              <EpisodeComparisonList
+                showId={activeShow.id}
+                selectedSources={selectedSources}
+                tvdbId={activeShow.external_ids?.tvdb_id}
+                imdbId={activeShow.external_ids?.imdb_id}
+                tvdbSeasonType={tvdbSeasonType}
+                syncMode={syncMode}
+                groupedBySeason={comparisonResult.groupedBySeason}
+                episodesCountBySource={episodesCountBySource}
+                sourceLanguages={sourceLanguages}
+                includeEnglishTitles={includeEnglishTitles}
+                sourceLoading={sourceLoading}
+                sourceErrors={sourceErrors}
+                query={epQuery}
+                forceExpandAll={epQuery.trim() !== '' || selectedSeason !== 'all'}
+                seasonsCollapsedPreference={seasonsCollapsedPreference}
+                collapseEpoch={collapseEpoch}
+                onRemoveSource={handleRemoveSource}
+                onRetrySource={src => {
+                  if (src === 'tmdb' && apiKey) {
+                    void reloadTmdbInPlace(activeShow.id, apiKey, includeEnglishTitles);
+                  } else {
+                    void loadExternalSource(src, tvdbSeasonType, { force: true });
+                  }
+                }}
+                onOpenSourceSettings={() => setShowSourceSettings(true)}
+                onResetFilters={() => {
+                  setEpQuery('');
+                  setSelectedSeason('all');
+                }}
+              />
+            )}
           </div>
         )}
       </main>

@@ -1,7 +1,12 @@
 import { useState } from 'react';
 import { ArrowLeft, ExternalLink, Film, Globe } from 'lucide-react';
 import { POSTER_THUMB, buildShowExternalLinks } from '../services/tmdbApi';
-import type { TmdbShowDetails } from '../types/tmdb';
+import type {
+  EpisodeSource,
+  TitleLanguage,
+  TmdbShowDetails,
+  TvdbSeasonType,
+} from '../types/tmdb';
 import { normalizeGenres } from '../utils/episodeSearch';
 import { translateShowStatus } from '../utils/finaleDetector';
 
@@ -9,13 +14,28 @@ interface ShowHeaderCardProps {
   show: TmdbShowDetails;
   totalEpisodes: number;
   isDemoMode: boolean;
+  selectedSources: EpisodeSource[];
+  sourceLanguages: Partial<Record<EpisodeSource, TitleLanguage>>;
+  includeEnglishTitles: boolean;
+  tvdbSeasonType: TvdbSeasonType;
   onBack: () => void;
 }
+
+const TVDB_ORDER_LABELS: Record<TvdbSeasonType, string> = {
+  default: 'Ordre officiel',
+  official: 'Diffusion',
+  dvd: 'Ordre DVD',
+  absolute: 'Ordre absolu',
+};
 
 export function ShowHeaderCard({
   show,
   totalEpisodes,
   isDemoMode,
+  selectedSources,
+  sourceLanguages,
+  includeEnglishTitles,
+  tvdbSeasonType,
   onBack,
 }: ShowHeaderCardProps) {
   const [posterFailed, setPosterFailed] = useState(false);
@@ -25,6 +45,19 @@ export function ShowHeaderCard({
   const year = show.first_air_date ? show.first_air_date.slice(0, 4) : '';
   const statusLabel = translateShowStatus(show.status);
   const externalLinks = buildShowExternalLinks(show);
+
+  const formatSourceName = (source: EpisodeSource) => {
+    const baseLang = sourceLanguages[source] || (source === 'imdb' ? 'en' : show.language || 'fr');
+    const langTag =
+      source !== 'imdb' && baseLang === 'fr' && includeEnglishTitles
+        ? 'FR + EN'
+        : baseLang.toUpperCase();
+    if (source === 'tvdb') return `TVDB (${TVDB_ORDER_LABELS[tvdbSeasonType]} · ${langTag})`;
+    if (source === 'imdb') return `IMDb (OMDb · ${langTag})`;
+    return isDemoMode ? `TMDB (Démo · ${langTag})` : `TMDB (${langTag})`;
+  };
+
+  const activeSourceLabel = selectedSources.map(formatSourceName).join(' + ');
 
   return (
     <section
@@ -53,6 +86,12 @@ export function ShowHeaderCard({
           <div className="flex items-start justify-between gap-2">
             <h2 className="font-display text-xl sm:text-2xl font-bold text-[#f3f4f8] tracking-tight min-w-0">
               {title}
+              {includeEnglishTitles && show.englishName && (
+                <span className="text-[#9ca0b5] font-medium text-base sm:text-lg">
+                  {' '}
+                  ({show.englishName})
+                </span>
+              )}
             </h2>
 
             <button
@@ -95,12 +134,10 @@ export function ShowHeaderCard({
                 <span className="text-[#90cea1]">{genres.join(' / ')}</span>
               </>
             )}
-            {isDemoMode && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="text-[#8e90a6]">Démo hors ligne</span>
-              </>
-            )}
+            <span aria-hidden="true">·</span>
+            <span className="text-[#8e90a6]">
+              {selectedSources.length > 1 ? 'Sources' : 'Source'} : {activeSourceLabel}
+            </span>
           </div>
 
           {show.overview && (

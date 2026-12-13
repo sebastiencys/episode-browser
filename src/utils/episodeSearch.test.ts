@@ -4,7 +4,9 @@ import { classifyEpisodesWithFinales } from './finaleDetector';
 import {
   buildExclusiveGenreSections,
   episodeMatchesDate,
+  episodeMatchesQuery,
   filterEpisodes,
+  formatDisplayEnglishTitle,
   formatFrenchDate,
   splitHighlightSegments,
 } from './episodeSearch';
@@ -142,4 +144,23 @@ test('buildExclusiveGenreSections excludes pinned shows and respects pinned genr
   assert.deepEqual(sections[1].shows.map(s => s.id), [2]);
   assert.equal(sections[2].genre, 'Sci-Fi & Fantastique');
   assert.deepEqual(sections[2].shows.map(s => s.id), [2]);
+});
+
+test('formatDisplayEnglishTitle and episodeMatchesQuery handle secondary English titles cleanly', () => {
+  assert.equal(
+    formatDisplayEnglishTitle('Le Choix', "Cat's in the Bag...", 'fr'),
+    "Cat's in the Bag..."
+  );
+  assert.equal(formatDisplayEnglishTitle('Phoenix', 'Phoenix', 'fr'), null);
+  assert.equal(formatDisplayEnglishTitle('Felina', 'Felina', 'en'), null);
+  assert.equal(formatDisplayEnglishTitle('Le Choix', '  ', 'fr'), null);
+
+  const bilingualEp = {
+    ...sampleEpisodes[0],
+    title: 'Le Choix',
+    englishTitle: "Cat's in the Bag...",
+    language: 'fr' as const,
+  };
+  assert.equal(episodeMatchesQuery(bilingualEp, "Cat's in the Bag"), true);
+  assert.equal(episodeMatchesQuery(bilingualEp, 'Le Choix'), true);
 });

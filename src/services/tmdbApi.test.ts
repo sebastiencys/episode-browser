@@ -2,12 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildShowExternalLinks,
+  imdbSeasonUrl,
   tmdbEpisodeUrl,
   tmdbSeasonUrl,
   tmdbShowUrl,
+  tvdbSeriesUrl,
 } from './tmdbApi';
 
-test('tmdbShowUrl, tmdbSeasonUrl, and tmdbEpisodeUrl build valid TMDB paths', () => {
+test('tmdbShowUrl, tmdbSeasonUrl, tmdbEpisodeUrl, tvdbSeriesUrl, and imdbSeasonUrl build valid paths', () => {
   assert.equal(tmdbShowUrl(1396), 'https://www.themoviedb.org/tv/1396');
   assert.equal(tmdbSeasonUrl(1396, 1), 'https://www.themoviedb.org/tv/1396/season/1');
   assert.equal(
@@ -17,6 +19,11 @@ test('tmdbShowUrl, tmdbSeasonUrl, and tmdbEpisodeUrl build valid TMDB paths', ()
   assert.equal(
     tmdbEpisodeUrl(1396, 5, 16),
     'https://www.themoviedb.org/tv/1396/season/5/episode/16'
+  );
+  assert.equal(tvdbSeriesUrl(81189), 'https://www.thetvdb.com/dereferrer/series/81189');
+  assert.equal(
+    imdbSeasonUrl('tt0903747', 5),
+    'https://www.imdb.com/title/tt0903747/episodes/?season=5'
   );
 });
 

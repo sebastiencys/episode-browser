@@ -1,5 +1,10 @@
-import { Search, X } from 'lucide-react';
-import type { TmdbSeasonSummary } from '../types/tmdb';
+import { ArrowLeftRight, Check, Database, Search, X } from 'lucide-react';
+import type {
+  EpisodeSource,
+  EpisodeSyncMode,
+  TmdbSeasonSummary,
+  TvdbSeasonType,
+} from '../types/tmdb';
 
 interface EpisodeControlsProps {
   query: string;
@@ -12,7 +17,33 @@ interface EpisodeControlsProps {
   onExpandAll: () => void;
   onCollapseAll: () => void;
   countLabel: string;
+  selectedSources: EpisodeSource[];
+  onToggleSource: (source: EpisodeSource) => void;
+  syncMode: EpisodeSyncMode;
+  onSyncModeChange: (mode: EpisodeSyncMode) => void;
+  hasTvdbId: boolean;
+  hasImdbId: boolean;
+  tvdbSeasonType: TvdbSeasonType;
+  onTvdbSeasonTypeChange: (seasonType: TvdbSeasonType) => void;
 }
+
+const SYNC_OPTIONS: Array<{ value: EpisodeSyncMode; label: string; title: string }> = [
+  {
+    value: 'numbering',
+    label: 'Numérotation',
+    title: 'Aligner les épisodes par saison et numéro (SxxEyy)',
+  },
+  {
+    value: 'name',
+    label: 'Nom',
+    title: 'Aligner les épisodes par titre normalisé',
+  },
+  {
+    value: 'date',
+    label: 'Date',
+    title: 'Aligner les épisodes par date de diffusion',
+  },
+];
 
 export function EpisodeControls({
   query,
@@ -25,9 +56,167 @@ export function EpisodeControls({
   onExpandAll,
   onCollapseAll,
   countLabel,
+  selectedSources,
+  onToggleSource,
+  syncMode,
+  onSyncModeChange,
+  hasTvdbId,
+  hasImdbId,
+  tvdbSeasonType,
+  onTvdbSeasonTypeChange,
 }: EpisodeControlsProps) {
+  const tmdbSelected = selectedSources.includes('tmdb');
+  const tvdbSelected = selectedSources.includes('tvdb');
+  const imdbSelected = selectedSources.includes('imdb');
+  const isComparisonMode = selectedSources.length >= 2;
+
   return (
     <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-[#141418] border border-[#272732] rounded-lg px-3 py-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#8e90a6] mr-1 whitespace-nowrap">
+            <Database className="w-3.5 h-3.5 text-[#01b4e4]" aria-hidden="true" />
+            <span>Providers (1 à 3) :</span>
+          </span>
+
+          <div
+            className="inline-flex flex-wrap items-center gap-1.5"
+            role="group"
+            aria-label="Providers à afficher côte à côte"
+          >
+            <button
+              type="button"
+              onClick={() => onToggleSource('tmdb')}
+              aria-pressed={tmdbSelected}
+              title={
+                tmdbSelected && selectedSources.length === 1
+                  ? 'Au moins 1 provider doit rester actif'
+                  : tmdbSelected
+                    ? 'Masquer TMDB'
+                    : 'Ajouter TMDB à la vue'
+              }
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                tmdbSelected
+                  ? 'bg-[#1a1c26] border-[#01b4e4] text-[#66d9f7]'
+                  : 'bg-[#18181f] border-[#2c2c38] text-[#a9abc0] hover:text-[#e6e7ef] hover:bg-[#1f1f29]'
+              }`}
+            >
+              {tmdbSelected && <Check className="w-3 h-3 shrink-0" aria-hidden="true" />}
+              <span>TMDB</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onToggleSource('tvdb')}
+              disabled={!hasTvdbId}
+              aria-pressed={tvdbSelected}
+              title={
+                !hasTvdbId
+                  ? 'Identifiant TVDB indisponible pour cette série'
+                  : tvdbSelected && selectedSources.length === 1
+                    ? 'Au moins 1 provider doit rester actif'
+                    : tvdbSelected
+                      ? 'Masquer TVDB'
+                      : 'Ajouter TVDB côte à côte'
+              }
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                !hasTvdbId
+                  ? 'bg-[#141418] border-[#23232c] text-[#55576b] cursor-not-allowed'
+                  : tvdbSelected
+                    ? 'bg-[#1a221d] border-[#90cea1] text-[#90cea1] cursor-pointer'
+                    : 'bg-[#18181f] border-[#2c2c38] text-[#a9abc0] hover:text-[#e6e7ef] hover:bg-[#1f1f29] cursor-pointer'
+              }`}
+            >
+              {tvdbSelected && <Check className="w-3 h-3 shrink-0" aria-hidden="true" />}
+              <span>TVDB</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onToggleSource('imdb')}
+              disabled={!hasImdbId}
+              aria-pressed={imdbSelected}
+              title={
+                !hasImdbId
+                  ? 'Identifiant IMDb indisponible pour cette série'
+                  : imdbSelected && selectedSources.length === 1
+                    ? 'Au moins 1 provider doit rester actif'
+                    : imdbSelected
+                      ? 'Masquer IMDb (OMDb)'
+                      : 'Ajouter IMDb (OMDb) côte à côte'
+              }
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                !hasImdbId
+                  ? 'bg-[#141418] border-[#23232c] text-[#55576b] cursor-not-allowed'
+                  : imdbSelected
+                    ? 'bg-amber-500/15 border-amber-400/70 text-amber-300 cursor-pointer'
+                    : 'bg-[#18181f] border-[#2c2c38] text-[#a9abc0] hover:text-[#e6e7ef] hover:bg-[#1f1f29] cursor-pointer'
+              }`}
+            >
+              {imdbSelected && <Check className="w-3 h-3 shrink-0" aria-hidden="true" />}
+              <span>IMDb (OMDb)</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          {tvdbSelected && hasTvdbId && (
+            <div className="flex items-center gap-2">
+              <label htmlFor="tvdb-order-select" className="text-xs text-[#8e90a6] whitespace-nowrap">
+                Ordre TVDB :
+              </label>
+              <select
+                id="tvdb-order-select"
+                value={tvdbSeasonType}
+                onChange={e => onTvdbSeasonTypeChange(e.target.value as TvdbSeasonType)}
+                aria-label="Ordre des saisons TVDB"
+                className="bg-[#0d0d10] border border-[#2c2c38] rounded-md px-2.5 py-1 text-xs font-medium text-[#e6e7ef] focus:border-[#90cea1] focus-visible:outline-2 focus-visible:outline-[#90cea1] transition-colors"
+              >
+                <option value="default">Officiel (par défaut)</option>
+                <option value="official">Diffusion originale</option>
+                <option value="dvd">Ordre DVD</option>
+                <option value="absolute">Ordre absolu</option>
+              </select>
+            </div>
+          )}
+
+          {isComparisonMode && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#8e90a6] whitespace-nowrap">
+                <ArrowLeftRight className="w-3.5 h-3.5 text-[#01b4e4]" aria-hidden="true" />
+                <span>Synchroniser :</span>
+              </span>
+
+              <div
+                className="inline-flex items-center gap-1 p-0.5 bg-[#0d0d10] border border-[#272732] rounded-md"
+                role="group"
+                aria-label="Mode de synchronisation entre providers"
+              >
+                {SYNC_OPTIONS.map(opt => {
+                  const active = syncMode === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => onSyncModeChange(opt.value)}
+                      aria-pressed={active}
+                      title={opt.title}
+                      className={`px-2.5 py-1 text-xs font-semibold rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        active
+                          ? 'bg-[#1c222e] text-[#66d9f7]'
+                          : 'text-[#8e90a6] hover:text-[#e6e7ef]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
       <div className="flex flex-wrap items-center gap-2.5">
         <div className="relative flex-1 min-w-[220px]">
           <Search
@@ -76,7 +265,7 @@ export function EpisodeControls({
             type="button"
             onClick={onExpandAll}
             aria-pressed={!seasonsCollapsedPreference}
-            className={`px-3 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
+            className={`px-3 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               !seasonsCollapsedPreference
                 ? 'bg-[#1a1a22] border-[#01b4e4] text-[#5cd4f4]'
                 : 'bg-[#141418] border-[#2c2c38] text-[#c7c9d8] hover:bg-[#1e1e26]'
@@ -88,7 +277,7 @@ export function EpisodeControls({
             type="button"
             onClick={onCollapseAll}
             aria-pressed={seasonsCollapsedPreference}
-            className={`px-3 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
+            className={`px-3 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               seasonsCollapsedPreference
                 ? 'bg-[#1a1a22] border-[#01b4e4] text-[#5cd4f4]'
                 : 'bg-[#141418] border-[#2c2c38] text-[#c7c9d8] hover:bg-[#1e1e26]'

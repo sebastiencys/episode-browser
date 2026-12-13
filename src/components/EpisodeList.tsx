@@ -1,9 +1,16 @@
 import { useEffect, useState } from 'react';
 import { Award, ChevronDown, ChevronRight, ExternalLink, Flag, Tv } from 'lucide-react';
-import { STILL_IMG, tmdbEpisodeUrl, tmdbSeasonUrl } from '../services/tmdbApi';
-import type { ClassifiedEpisode, FinaleKind } from '../types/tmdb';
+import {
+  STILL_IMG,
+  imdbSeasonUrl,
+  tmdbEpisodeUrl,
+  tmdbSeasonUrl,
+  tvdbSeriesUrl,
+} from '../services/tmdbApi';
+import type { ClassifiedEpisode, EpisodeSource, FinaleKind } from '../types/tmdb';
 import {
   episodeMatchesDate,
+  formatDisplayEnglishTitle,
   formatFrenchDate,
   splitHighlightSegments,
 } from '../utils/episodeSearch';
@@ -11,12 +18,66 @@ import { getFinaleLabel } from '../utils/finaleDetector';
 
 interface EpisodeListProps {
   showId: number;
+  activeSource: EpisodeSource;
+  tvdbId?: number | null;
+  imdbId?: string | null;
+  includeEnglishTitles?: boolean;
   groupedBySeason: Array<{ season: number; episodes: ClassifiedEpisode[] }>;
   query: string;
   forceExpandAll: boolean;
   seasonsCollapsedPreference: boolean;
   collapseEpoch: number;
+  isLoadingSource?: boolean;
+  sourceError?: string;
+  onOpenSourceSettings?: () => void;
+  onFallbackToTmdb?: () => void;
   onResetFilters?: () => void;
+}
+
+function getSourceLabel(source: EpisodeSource): string {
+  if (source === 'tvdb') return 'TVDB';
+  if (source === 'imdb') return 'IMDb';
+  return 'TMDB';
+}
+
+function getSeasonLink(
+  source: EpisodeSource,
+  showId: number,
+  season: number,
+  tvdbId?: number | null,
+  imdbId?: string | null
+): { url: string; label: string } {
+  if (source === 'tvdb' && tvdbId) {
+    return { url: tvdbSeriesUrl(tvdbId), label: 'TVDB' };
+  }
+  if (source === 'imdb' && imdbId) {
+    return { url: imdbSeasonUrl(imdbId, season), label: 'IMDb' };
+  }
+  return { url: tmdbSeasonUrl(showId, season), label: 'TMDB' };
+}
+
+function getEpisodeLink(
+  source: EpisodeSource,
+  showId: number,
+  ep: ClassifiedEpisode,
+  tvdbId?: number | null,
+  imdbId?: string | null
+): { url: string; label: string } {
+  if (source === 'tvdb') {
+    return {
+      url: ep.externalUrl || (tvdbId ? tvdbSeriesUrl(tvdbId) : tmdbEpisodeUrl(showId, ep.s, ep.e)),
+      label: 'TVDB',
+    };
+  }
+  if (source === 'imdb') {
+    return {
+      url:
+        ep.externalUrl ||
+        (imdbId ? imdbSeasonUrl(imdbId, ep.s) : tmdbEpisodeUrl(showId, ep.s, ep.e)),
+      label: 'IMDb',
+    };
+  }
+  return { url: tmdbEpisodeUrl(showId, ep.s, ep.e), label: 'TMDB' };
 }
 
 function HighlightedText({ text, query }: { text: string; query: string }) {
@@ -81,7 +142,14 @@ function EpisodeStill({
 }) {
   const [failed, setFailed] = useState(false);
 
-  if (!still || failed) {
+  const imgSrc =
+    still && (still.startsWith('https://') || still.startsWith('http://'))
+      ? still
+      : still
+        ? STILL_IMG + still
+        : '';
+
+  if (!imgSrc || failed) {
     return (
       <div
         className={`w-[104px] h-[59px] rounded-md border flex flex-col items-center justify-center shrink-0 ${
@@ -101,7 +169,7 @@ function EpisodeStill({
 
   return (
     <img
-      src={STILL_IMG + still}
+      src={imgSrc}
       alt={`Aperçu de ${code} - ${title}`}
       loading="lazy"
       referrerPolicy="no-referrer"
@@ -113,18 +181,32 @@ function EpisodeStill({
 
 function EpisodeRow({
   showId,
+  activeSource,
+  tvdbId,
+  imdbId,
+  includeEnglishTitles,
   ep,
   query,
 }: {
   showId: number;
+  activeSource: EpisodeSource;
+  tvdbId?: number | null;
+  imdbId?: string | null;
+  includeEnglishTitles: boolean;
   ep: ClassifiedEpisode;
   query: string;
 }) {
+  const epTitle = ep.title || `Épisode ${ep.e}`;
+  const englishSubtitle = includeEnglishTitles
+    ? formatDisplayEnglishTitle(epTitle, ep.englishTitle, ep.language)
+    : null;
   const overviewMatches = Boolean(
     query && ep.overview && ep.overview.toLowerCase().includes(query.toLowerCase())
   );
   const titleMatches = Boolean(
-    query && ep.title && ep.title.toLowerCase().includes(query.toLowerCase())
+    query &&
+      ((ep.title && ep.title.toLowerCase().includes(query.toLowerCase())) ||
+        (englishSubtitle && englishSubtitle.toLowerCase().includes(query.toLowerCase())))
   );
   const dateMatches = Boolean(query && episodeMatchesDate(ep.air, query));
 
@@ -136,8 +218,13 @@ function EpisodeRow({
     }
   }, [overviewMatches]);
 
-  const epTitle = ep.title || `Épisode ${ep.e}`;
   const formattedAir = formatFrenchDate(ep.air);
+  const epLink = getEpisodeLink(activeSource, showId, ep, tvdbId, imdbId);
+  const langBadge = ep.language
+    ? englishSubtitle
+      ? `${ep.language.toUpperCase()} + EN`
+      : ep.language.toUpperCase()
+    : '';
 
   const rowSurfaceClass =
     ep.finaleKind === 'series_finale'
@@ -182,6 +269,12 @@ function EpisodeRow({
           <div className="flex flex-wrap items-center gap-2 min-w-0">
             <h4 className="text-sm font-semibold text-[#f1f2f7] leading-snug">
               <HighlightedText text={epTitle} query={query} />
+              {englishSubtitle && (
+                <span className="text-[#9ca0b5] font-normal">
+                  {' '}
+                  (<HighlightedText text={englishSubtitle} query={query} />)
+                </span>
+              )}
             </h4>
             {ep.finaleKind === 'series_finale' ? (
               <>
@@ -194,14 +287,17 @@ function EpisodeRow({
           </div>
 
           <a
-            href={tmdbEpisodeUrl(showId, ep.s, ep.e)}
+            href={epLink.url}
             target="_blank"
             rel="noopener noreferrer"
-            aria-label={`Voir ${ep.code} sur TMDB`}
-            title={`Ouvrir ${ep.code} sur TMDB`}
+            aria-label={`Voir ${ep.code} sur ${epLink.label}`}
+            title={`Ouvrir ${ep.code} sur ${epLink.label}`}
             className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium text-[#6d7088] hover:text-[#01b4e4] hover:bg-[#1f222d] border border-transparent hover:border-[#2c3142] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#01b4e4]/70 transition-colors whitespace-nowrap shrink-0"
           >
-            <span>TMDB</span>
+            <span>
+              {epLink.label}
+              {langBadge ? ` (${langBadge})` : ''}
+            </span>
             <ExternalLink className="w-3 h-3" aria-hidden="true" />
           </a>
         </div>
@@ -224,7 +320,8 @@ function EpisodeRow({
             <>
               <span aria-hidden="true">·</span>
               <span>
-                ★ {ep.rating.toFixed(1)} ({ep.votes})
+                ★ {ep.rating.toFixed(1)}
+                {ep.votes > 0 ? ` (${ep.votes})` : ''}
               </span>
             </>
           )}
@@ -254,18 +351,91 @@ function EpisodeRow({
 
 export function EpisodeList({
   showId,
+  activeSource,
+  tvdbId,
+  imdbId,
+  includeEnglishTitles = false,
   groupedBySeason,
   query,
   forceExpandAll,
   seasonsCollapsedPreference,
   collapseEpoch,
+  isLoadingSource = false,
+  sourceError = '',
+  onOpenSourceSettings,
+  onFallbackToTmdb,
   onResetFilters,
 }: EpisodeListProps) {
   const [manualExpanded, setManualExpanded] = useState<Record<number, boolean>>({});
 
   useEffect(() => {
     setManualExpanded({});
-  }, [collapseEpoch, seasonsCollapsedPreference]);
+  }, [collapseEpoch, seasonsCollapsedPreference, activeSource]);
+
+  if (isLoadingSource) {
+    return (
+      <div
+        className="py-14 px-4 text-center bg-[#141418] border border-[#272732] rounded-xl space-y-2"
+        role="status"
+      >
+        <div className="inline-block w-6 h-6 border-2 border-[#2c2c38] border-t-[#01b4e4] rounded-full animate-spin" />
+        <p className="text-sm text-[#8e90a6]">
+          Chargement des épisodes via {getSourceLabel(activeSource)}...
+        </p>
+      </div>
+    );
+  }
+
+  if (sourceError) {
+    const directExternalUrl =
+      activeSource === 'tvdb' && tvdbId
+        ? tvdbSeriesUrl(tvdbId)
+        : activeSource === 'imdb' && imdbId
+          ? `https://www.imdb.com/title/${encodeURIComponent(imdbId)}/episodes/`
+          : '';
+
+    return (
+      <div
+        role="alert"
+        className="py-10 px-5 text-center bg-[#141418] border border-[#2f2b38] rounded-xl space-y-4"
+      >
+        <p className="text-sm text-amber-200 max-w-xl mx-auto leading-relaxed">
+          {sourceError}
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-2.5">
+          {onOpenSourceSettings && (
+            <button
+              type="button"
+              onClick={onOpenSourceSettings}
+              className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#01b4e4]/20 hover:bg-[#01b4e4]/30 border border-[#01b4e4]/55 text-[#66d9f7] transition-colors cursor-pointer"
+            >
+              Ouvrir les paramètres
+            </button>
+          )}
+          {directExternalUrl && (
+            <a
+              href={directExternalUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#1d1d26] hover:bg-[#272734] border border-[#323242] text-[#e6e7ef] transition-colors"
+            >
+              <span>Ouvrir sur {getSourceLabel(activeSource)}</span>
+              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+            </a>
+          )}
+          {onFallbackToTmdb && (
+            <button
+              type="button"
+              onClick={onFallbackToTmdb}
+              className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#18181f] hover:bg-[#22222c] border border-[#2c2c38] text-[#a9abc0] hover:text-[#e6e7ef] transition-colors cursor-pointer"
+            >
+              Revenir à TMDB
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   if (!groupedBySeason.length) {
     return (
@@ -292,6 +462,7 @@ export function EpisodeList({
         const defaultExpanded = forceExpandAll || !seasonsCollapsedPreference;
         const isExpanded =
           season in manualExpanded ? manualExpanded[season] : defaultExpanded;
+        const seasonLink = getSeasonLink(activeSource, showId, season, tvdbId, imdbId);
 
         return (
           <section key={season} className="space-y-2" aria-label={`Saison ${season}`}>
@@ -320,14 +491,14 @@ export function EpisodeList({
               <div className="w-px h-5 bg-[#272732] shrink-0" aria-hidden="true" />
 
               <a
-                href={tmdbSeasonUrl(showId, season)}
+                href={seasonLink.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                aria-label={`Voir la saison ${season} sur TMDB`}
-                title={`Ouvrir la saison ${season} sur TMDB`}
+                aria-label={`Voir la saison ${season} sur ${seasonLink.label}`}
+                title={`Ouvrir la saison ${season} sur ${seasonLink.label}`}
                 className="inline-flex items-center gap-1 px-3 py-2.5 text-[11px] font-medium text-[#6d7088] hover:text-[#01b4e4] hover:bg-[#191920] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#01b4e4]/70 transition-colors whitespace-nowrap shrink-0"
               >
-                <span>TMDB</span>
+                <span>{seasonLink.label}</span>
                 <ExternalLink className="w-3 h-3" aria-hidden="true" />
               </a>
             </div>
@@ -336,8 +507,12 @@ export function EpisodeList({
               <div className="space-y-2 pl-0 sm:pl-2">
                 {episodes.map(ep => (
                   <EpisodeRow
-                    key={ep.code}
+                    key={`${ep.code}-${ep.episodeId ?? ep.e}`}
                     showId={showId}
+                    activeSource={activeSource}
+                    tvdbId={tvdbId}
+                    imdbId={imdbId}
+                    includeEnglishTitles={includeEnglishTitles}
                     ep={ep}
                     query={query}
                   />

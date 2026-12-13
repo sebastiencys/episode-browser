@@ -1,0 +1,169 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  ProviderValidationError,
+  normalizeOmdbSeasonEpisodes,
+  normalizeTvdbEpisodes,
+  normalizeTvdbImageUrl,
+  validateImdbRequest,
+  validateTvdbRequest,
+} from './sourceProviders.ts';
+
+test('validateTvdbRequest validates tvdbId, seasonType allowlist, includeEnglish, and resolves env fallback', () => {
+  const valid = validateTvdbRequest(
+    { tvdbId: 81189, seasonType: 'dvd' },
+    { TVDB_API_KEY: 'srv-key', TVDB_PIN: '1234' }
+  );
+  assert.equal(valid.tvdbId, 81189);
+  assert.equal(valid.seasonType, 'dvd');
+  assert.equal(valid.includeEnglish, false);
+  assert.equal(valid.apiKey, 'srv-key');
+  assert.equal(valid.pin, '1234');
+
+  const validWithEn = validateTvdbRequest(
+    { tvdbId: 81189, seasonType: 'default', includeEnglish: true, apiKey: 'k' },
+    {}
+  );
+  assert.equal(validWithEn.includeEnglish, true);
+
+  assert.throws(
+    () => validateTvdbRequest({ tvdbId: 0, apiKey: 'abc' }, {}),
+    ProviderValidationError
+  );
+  assert.throws(
+    () => validateTvdbRequest({ tvdbId: '81189/../../etc', apiKey: 'abc' }, {}),
+    ProviderValidationError
+  );
+  assert.throws(
+    () => validateTvdbRequest({ tvdbId: 81189, seasonType: 'invalid', apiKey: 'abc' }, {}),
+    ProviderValidationError
+  );
+  assert.throws(
+    () => validateTvdbRequest({ tvdbId: 81189 }, {}),
+    ProviderValidationError
+  );
+});
+
+test('validateImdbRequest validates tt IDs, positive season bounds, and API key', () => {
+  const valid = validateImdbRequest(
+    { imdbId: 'tt0903747', seasons: [1, 2, -1, 0, 5, 1] },
+    { OMDB_API_KEY: 'omdb-srv' }
+  );
+  assert.equal(valid.imdbId, 'tt0903747');
+  assert.deepEqual(valid.seasons, [1, 2, 5]);
+  assert.equal(valid.apiKey, 'omdb-srv');
+
+  assert.throws(
+    () => validateImdbRequest({ imdbId: '0903747', apiKey: 'k' }, {}),
+    ProviderValidationError
+  );
+  assert.throws(
+    () => validateImdbRequest({ imdbId: 'https://evil.test/tt0903747', apiKey: 'k' }, {}),
+    ProviderValidationError
+  );
+  assert.throws(
+    () => validateImdbRequest({ imdbId: 'tt0903747' }, {}),
+    ProviderValidationError
+  );
+});
+
+test('normalizeTvdbEpisodes filters specials, sorts episodes, and builds safe TVDB links', () => {
+  assert.equal(
+    normalizeTvdbImageUrl('/banners/episodes/81189/349232.jpg'),
+    'https://artworks.thetvdb.com/banners/episodes/81189/349232.jpg'
+  );
+  assert.equal(normalizeTvdbImageUrl('https://evil.example/a.jpg'), '');
+
+  const eps = normalizeTvdbEpisodes(
+    [
+      {
+        id: 100,
+        seasonNumber: 0,
+        number: 1,
+        name: 'Special',
+        aired: '2008-01-01',
+      },
+      {
+        id: 202,
+        seasonNumber: 1,
+        number: 2,
+        name: 'Cat’s in the Bag...',
+        aired: '2008-01-27',
+        overview: 'Deuxième épisode',
+        image: 'https://artworks.thetvdb.com/banners/ep2.jpg',
+      },
+      {
+        id: 201,
+        seasonNumber: 1,
+        number: 1,
+        name: 'Pilot',
+        aired: '2008-01-20',
+      },
+    ],
+    81189,
+    'default'
+  );
+
+  assert.equal(eps.length, 2);
+  assert.equal(eps[0].e, 1);
+  assert.equal(eps[0].externalUrl, 'https://www.thetvdb.com/dereferrer/episode/201');
+  assert.equal(eps[1].e, 2);
+  assert.equal(eps[1].still, 'https://artworks.thetvdb.com/banners/ep2.jpg');
+
+  const bilingualEps = normalizeTvdbEpisodes(
+    [
+      { id: 201, seasonNumber: 1, number: 1, name: 'Chute libre', aired: '2008-01-20' },
+      { id: 202, seasonNumber: 1, number: 2, name: 'Le Choix', aired: '2008-01-27' },
+      { id: 203, seasonNumber: 2, number: 12, name: 'Phoenix', aired: '2009-05-24' },
+    ],
+    81189,
+    'default',
+    'fr',
+    [
+      { id: 201, seasonNumber: 1, number: 1, name: 'Pilot' },
+      { id: 202, seasonNumber: 1, number: 2, name: "Cat's in the Bag..." },
+      { id: 203, seasonNumber: 2, number: 12, name: 'Phoenix' },
+    ]
+  );
+  assert.equal(bilingualEps[0].title, 'Chute libre');
+  assert.equal(bilingualEps[0].englishTitle, 'Pilot');
+  assert.equal(bilingualEps[1].title, 'Le Choix');
+  assert.equal(bilingualEps[1].englishTitle, "Cat's in the Bag...");
+  assert.equal(bilingualEps[2].englishTitle, undefined);
+});
+
+test('normalizeOmdbSeasonEpisodes maps ratings, dates, and IMDb episode URLs cleanly', () => {
+  const eps = normalizeOmdbSeasonEpisodes(
+    [
+      {
+        Title: 'Revenir et mourir',
+        Released: '2013-09-29',
+        Episode: '16',
+        imdbRating: '9.9',
+        imdbID: 'tt2301455',
+      },
+      {
+        Title: 'N/A',
+        Released: 'N/A',
+        Episode: '1',
+        imdbRating: 'N/A',
+        imdbID: 'invalid',
+      },
+    ],
+    5,
+    'tt0903747'
+  );
+
+  assert.equal(eps.length, 2);
+  assert.equal(eps[0].e, 1);
+  assert.equal(eps[0].title, '');
+  assert.equal(eps[0].air, '');
+  assert.equal(eps[0].rating, 0);
+  assert.equal(eps[0].externalUrl, 'https://www.imdb.com/title/tt0903747/episodes/?season=5');
+
+  assert.equal(eps[1].e, 16);
+  assert.equal(eps[1].title, 'Revenir et mourir');
+  assert.equal(eps[1].air, '2013-09-29');
+  assert.equal(eps[1].rating, 9.9);
+  assert.equal(eps[1].externalUrl, 'https://www.imdb.com/title/tt2301455/');
+});
