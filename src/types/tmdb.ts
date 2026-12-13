@@ -33,10 +33,21 @@ export interface TmdbShowSummary {
   posterPath?: string;
 }
 
+export interface TmdbExternalIds {
+  imdb_id?: string | null;
+  tvdb_id?: number | null;
+  wikidata_id?: string | null;
+  facebook_id?: string | null;
+  instagram_id?: string | null;
+  twitter_id?: string | null;
+}
+
 export interface TmdbShowDetails extends TmdbShowSummary {
   overview?: string;
   status?: string;
   in_production?: boolean;
+  homepage?: string | null;
+  external_ids?: TmdbExternalIds | null;
   seasons?: TmdbSeasonSummary[];
   next_episode_to_air?: TmdbEpisodeRef | null;
   last_episode_to_air?: TmdbEpisodeRef | null;

@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { ArrowLeft, ExternalLink, Film } from 'lucide-react';
-import { POSTER_THUMB, tmdbShowUrl } from '../services/tmdbApi';
+import { ArrowLeft, ExternalLink, Film, Globe } from 'lucide-react';
+import { POSTER_THUMB, buildShowExternalLinks } from '../services/tmdbApi';
 import type { TmdbShowDetails } from '../types/tmdb';
 import { normalizeGenres } from '../utils/episodeSearch';
 import { translateShowStatus } from '../utils/finaleDetector';
@@ -24,6 +24,7 @@ export function ShowHeaderCard({
   const genres = normalizeGenres(show);
   const year = show.first_air_date ? show.first_air_date.slice(0, 4) : '';
   const statusLabel = translateShowStatus(show.status);
+  const externalLinks = buildShowExternalLinks(show);
 
   return (
     <section
@@ -50,21 +51,9 @@ export function ShowHeaderCard({
 
         <div className="flex-1 min-w-0">
           <div className="flex items-start justify-between gap-2">
-            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 min-w-0">
-              <h2 className="font-display text-xl sm:text-2xl font-bold text-[#f3f4f8] tracking-tight">
-                {title}
-              </h2>
-              <a
-                href={tmdbShowUrl(show.id)}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={`Voir ${title} sur TMDB`}
-                className="inline-flex items-center gap-1 text-xs text-[#8e90a6] hover:text-[#01b4e4] transition-colors whitespace-nowrap"
-              >
-                <span>TMDB</span>
-                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-              </a>
-            </div>
+            <h2 className="font-display text-xl sm:text-2xl font-bold text-[#f3f4f8] tracking-tight min-w-0">
+              {title}
+            </h2>
 
             <button
               type="button"
@@ -120,6 +109,30 @@ export function ShowHeaderCard({
                 ? `${show.overview.slice(0, 240)}…`
                 : show.overview}
             </p>
+          )}
+
+          {externalLinks.length > 0 && (
+            <nav
+              aria-label={`Liens externes pour ${title}`}
+              className="mt-3 flex flex-wrap items-center gap-1.5"
+            >
+              {externalLinks.map(link => (
+                <a
+                  key={link.id}
+                  href={link.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={link.ariaLabel}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[#272732] bg-[#18181f] hover:border-[#01b4e4]/45 hover:bg-[#1b222c] px-2.5 py-1 text-xs font-medium text-[#a9abc0] hover:text-[#66d9f7] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#01b4e4]/70 transition-colors whitespace-nowrap"
+                >
+                  {link.id === 'homepage' && (
+                    <Globe className="w-3.5 h-3.5 text-[#90cea1]" aria-hidden="true" />
+                  )}
+                  <span>{link.label}</span>
+                  <ExternalLink className="w-3 h-3 opacity-75" aria-hidden="true" />
+                </a>
+              ))}
+            </nav>
           )}
         </div>
       </div>

@@ -18,6 +18,12 @@ export const DEMO_SHOWS: DemoShowBundle[] = [
       poster_path: null,
       status: 'Ended',
       in_production: false,
+      homepage: 'https://www.amc.com/shows/breaking-bad',
+      external_ids: {
+        imdb_id: 'tt0903747',
+        tvdb_id: 81189,
+        wikidata_id: 'Q1079',
+      },
       genres: [{ id: 18, name: 'Drame' }, { id: 80, name: 'Crime' }],
       overview:
         'Un professeur de chimie atteint d’un cancer du poumon inopérable s’associe à un ancien élève pour fabriquer et vendre de la méthamphétamine afin d’assurer l’avenir financier de sa famille.',
@@ -72,6 +78,12 @@ export const DEMO_SHOWS: DemoShowBundle[] = [
       poster_path: null,
       status: 'Returning Series',
       in_production: true,
+      homepage: 'https://tv.apple.com/show/severance/umc.cmc.1srk2goyh2q2zdxcx605w8vtx',
+      external_ids: {
+        imdb_id: 'tt11280740',
+        tvdb_id: 371980,
+        wikidata_id: 'Q105882124',
+      },
       genres: [
         { id: 18, name: 'Drame' },
         { id: 9648, name: 'Mystère' },
@@ -110,6 +122,12 @@ export const DEMO_SHOWS: DemoShowBundle[] = [
       poster_path: null,
       status: 'Ended',
       in_production: false,
+      homepage: 'https://www.netflix.com/title/80100172',
+      external_ids: {
+        imdb_id: 'tt5753856',
+        tvdb_id: 334824,
+        wikidata_id: 'Q28443710',
+      },
       genres: [
         { id: 18, name: 'Drame' },
         { id: 9648, name: 'Mystère' },

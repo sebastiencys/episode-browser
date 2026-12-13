@@ -460,6 +460,7 @@ export default function App() {
             />
 
             <EpisodeList
+              showId={activeShow.id}
               groupedBySeason={groupedBySeason}
               query={epQuery}
               forceExpandAll={epQuery.trim() !== '' || selectedSeason !== 'all'}
