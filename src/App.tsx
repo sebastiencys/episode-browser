@@ -12,6 +12,7 @@ import {
   fetchServerSourcesStatus,
   fetchTmdbShowWithEpisodes,
   fetchTvdbEpisodesViaProxy,
+  searchTmdbMovies,
   searchTmdbShows,
 } from './services/tmdbApi';
 import type {
@@ -23,6 +24,7 @@ import type {
   RecentShowEntry,
   ServerSourcesStatus,
   TitleLanguage,
+  TmdbMovieSummary,
   TmdbSeasonSummary,
   TmdbShowDetails,
   TmdbShowSummary,
@@ -41,6 +43,7 @@ import {
   getBaseLanguageCode,
   normalizeLocaleCode,
 } from './utils/localeLanguages';
+import { parseTmdbInput } from './utils/tmdbInputParser';
 
 const STORAGE_KEY = 'tmdb_api_key';
 const TVDB_KEY_STORAGE_KEY = 'tvdb_api_key';
@@ -233,6 +236,7 @@ export default function App() {
   const [isSearching, setIsSearching] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [searchResults, setSearchResults] = useState<TmdbShowSummary[]>([]);
+  const [movieFallbackResults, setMovieFallbackResults] = useState<TmdbMovieSummary[]>([]);
 
   const [activeShow, setActiveShow] = useState<TmdbShowDetails | null>(null);
   const activeShowIdRef = useRef<number | null>(null);
@@ -336,6 +340,7 @@ export default function App() {
       setEpQuery('');
       setSelectedSeason('all');
       setSearchResults([]);
+      setMovieFallbackResults([]);
       setHasSearched(false);
       setErrorMsg('');
     },
@@ -387,7 +392,20 @@ export default function App() {
       setSearchQuery(rawQuery);
       if (!q) {
         setSearchResults([]);
+        setMovieFallbackResults([]);
         setHasSearched(false);
+        return;
+      }
+
+      const parsed = parseTmdbInput(q);
+      if (parsed?.mediaType === 'tv') {
+        await handleLoadShowById(parsed.id);
+        return;
+      }
+      if (parsed?.mediaType === 'movie') {
+        setErrorMsg(
+          `Film TMDB #${parsed.id} détecté — ce navigateur affiche uniquement les épisodes de séries.`
+        );
         return;
       }
 
@@ -401,6 +419,7 @@ export default function App() {
       addRecentSearch(q);
       setIsSearching(true);
       setHasSearched(true);
+      setMovieFallbackResults([]);
 
       try {
         const results = await searchTmdbShows(q, apiKey, primaryLanguage);
@@ -410,10 +429,15 @@ export default function App() {
           return;
         }
         setSearchResults(results);
+        if (results.length === 0) {
+          const movies = await searchTmdbMovies(q, apiKey, primaryLanguage).catch(() => []);
+          setMovieFallbackResults(movies);
+        }
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Erreur lors de la recherche TMDB';
         setErrorMsg(message);
         setSearchResults([]);
+        setMovieFallbackResults([]);
       } finally {
         setIsSearching(false);
       }
@@ -434,6 +458,7 @@ export default function App() {
     setSourceErrors({});
     setSourceLoading({});
     setSearchResults([]);
+    setMovieFallbackResults([]);
     setSearchQuery('');
     setHasSearched(false);
     setEpQuery('');
@@ -996,13 +1021,20 @@ export default function App() {
                 if (!val.trim()) {
                   setHasSearched(false);
                   setSearchResults([]);
+                  setMovieFallbackResults([]);
                 }
               }}
               onSearch={handleRunSearch}
               isSearching={isSearching}
               hasSearched={hasSearched}
               results={searchResults}
+              movieFallbackResults={movieFallbackResults}
               onSelectShow={show => handleLoadShowById(show.id, show)}
+              onSelectShowById={id => handleLoadShowById(id)}
+              apiKey={apiKey}
+              primaryLanguage={primaryLanguage}
+              recentShows={recentShows}
+              recentSearches={recentSearches}
             />
 
             <HistoryPanels

@@ -48,6 +48,15 @@ export interface TmdbShowSummary {
   posterPath?: string;
 }
 
+export interface TmdbMovieSummary {
+  id: number;
+  title?: string;
+  original_title?: string;
+  release_date?: string | null;
+  vote_average?: number;
+  poster_path?: string | null;
+}
+
 export interface TmdbExternalIds {
   imdb_id?: string | null;
   tvdb_id?: number | null;

@@ -2,6 +2,7 @@ import type {
   RawEpisode,
   ServerSourcesStatus,
   TitleLanguage,
+  TmdbMovieSummary,
   TmdbShowDetails,
   TmdbShowSummary,
   TvdbSeasonType,
@@ -20,6 +21,10 @@ export const STILL_IMG = 'https://image.tmdb.org/t/p/w185';
 
 export function tmdbShowUrl(id: number): string {
   return `${TMDB_WEB}${encodeURIComponent(String(id))}`;
+}
+
+export function tmdbMovieUrl(id: number): string {
+  return `https://www.themoviedb.org/movie/${encodeURIComponent(String(id))}`;
 }
 
 export function tmdbSeasonUrl(id: number, season: number): string {
@@ -185,6 +190,20 @@ export async function searchTmdbShows(
 ): Promise<TmdbShowSummary[]> {
   const data = await tmdbFetch<{ results?: TmdbShowSummary[] }>(
     '/search/tv',
+    apiKey,
+    { query },
+    language
+  );
+  return data.results || [];
+}
+
+export async function searchTmdbMovies(
+  query: string,
+  apiKey: string,
+  language: TitleLanguage = DEFAULT_PRIMARY_LANGUAGE
+): Promise<TmdbMovieSummary[]> {
+  const data = await tmdbFetch<{ results?: TmdbMovieSummary[] }>(
+    '/search/movie',
     apiKey,
     { query },
     language
