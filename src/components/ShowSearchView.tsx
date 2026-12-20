@@ -40,6 +40,7 @@ interface ShowSearchViewProps {
   onSelectShow: (show: TmdbShowSummary) => void;
   onSelectShowById: (id: number) => void;
   apiKey: string;
+  tmdbConfiguredOnServer?: boolean;
   primaryLanguage: string;
   recentShows: RecentShowEntry[];
   recentSearches: string[];
@@ -95,10 +96,12 @@ export function ShowSearchView({
   onSelectShow,
   onSelectShowById,
   apiKey,
+  tmdbConfiguredOnServer = false,
   primaryLanguage,
   recentShows,
   recentSearches,
 }: ShowSearchViewProps) {
+  const hasTmdbAuth = Boolean(apiKey.trim() || tmdbConfiguredOnServer);
   const [isFocused, setIsFocused] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
   const [liveSuggestions, setLiveSuggestions] = useState<TmdbShowSummary[]>([]);
@@ -150,7 +153,7 @@ export function ShowSearchView({
       return;
     }
 
-    if (!apiKey || parsedTmdb || trimmedQuery.length < 2) {
+    if (!hasTmdbAuth || parsedTmdb || trimmedQuery.length < 2) {
       setHasFetchedForQuery(false);
       setSuggestionError('');
       setIsLoadingSuggestions(false);
@@ -302,7 +305,7 @@ export function ShowSearchView({
     return () => {
       window.clearTimeout(timer);
     };
-  }, [apiKey, parsedTmdb, primaryLanguage, trimmedQuery]);
+  }, [apiKey, hasTmdbAuth, parsedTmdb, primaryLanguage, trimmedQuery]);
 
   const flatItems = useMemo<AutocompleteItem[]>(() => {
     const items: AutocompleteItem[] = [];
@@ -324,7 +327,7 @@ export function ShowSearchView({
   }, [flatItems.length, query]);
 
   const showEmptyOrErrorState =
-    Boolean(apiKey) &&
+    hasTmdbAuth &&
     !isLoadingSuggestions &&
     hasFetchedForQuery &&
     trimmedQuery.length >= 2 &&

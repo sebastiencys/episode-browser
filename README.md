@@ -1,0 +1,71 @@
+# TMDB Episode Browser
+
+Explorateur et comparateur d'épisodes de séries TV permettant d'afficher côte à côte les données **TMDB**, **TVDB** et **IMDb (via OMDb)**, d'aligner les épisodes par numérotation, nom ou date, d'identifier les épisodes finaux (mi-saison, saison, série) et de gérer manuellement les IDs externes lorsque la fiche TMDB est incomplète.
+
+## Fonctionnalités principales
+
+- Recherche de séries avec autocomplétion (tolérante aux accents et caractères spéciaux, filtrage local et cache) et ouverture directe via un lien ou identifiant TMDB (`tv/<id>`).
+- Repli automatique sur la recherche de films TMDB (liens externes uniquement) lorsqu'aucune série ne correspond.
+- Comparaison de 1 à 3 sources simultanées (**TMDB**, **TVDB**, **IMDb / OMDb**) avec choix de l'ordre TVDB (`default`, `official`, `dvd`, `absolute`).
+- Synchronisation par **numérotation**, **nom** (seuil et bonus configurables, passe de rattrapage `2×`) ou **date**.
+- Langue principale et langue secondaire configurables par code BCP-47.
+- Modification / ajout manuel des identifiants **TVDB** et **IMDb** par série (mémorisés dans `localStorage`).
+- Détection des finales de mi-saison, de saison et de série.
+- Gestion automatique des erreurs HTTP `429` sur TMDB (respect de l'en-tête `Retry-After` avec nouvelles tentatives) et messages d'erreur détaillés.
+- Historique local des recherches et séries récentes, épinglage des séries et des genres.
+
+## Prérequis et installation
+
+```bash
+npm install
+npm run dev
+```
+
+Scripts disponibles :
+
+| Commande | Description |
+| --- | --- |
+| `npm run dev` | Lance le serveur de développement (`tsx server.ts`) sur le port `3000`. |
+| `npm run build` | Compile l'application front-end avec Vite dans `dist/`. |
+| `npm run lint` | Vérifie le typage TypeScript (`tsc --noEmit`). |
+| `npx tsx --test src/utils/*.test.ts src/services/*.test.ts` | Exécute les tests unitaires. |
+
+## Variables d'environnement
+
+Copiez `.env.example` vers `.env` en local, ou configurez ces variables dans les paramètres de votre hébergeur (ex. Vercel).
+
+### Clés API côté serveur (optionnelles)
+
+Si ces variables ne sont pas renseignées côté serveur, chaque utilisateur peut saisir ses propres clés dans le panneau **Paramètres** (stockées uniquement dans son navigateur).
+
+| Variable | Description |
+| --- | --- |
+| `TMDB_API_KEY` | Clé API TMDB (v3) utilisée par la route proxy `/api/tmdb` (repli automatique si l'utilisateur n'a pas saisi sa propre clé). |
+| `TVDB_API_KEY` | Clé API TheTVDB v4 utilisée par la route proxy `/api/episodes/tvdb`. |
+| `TVDB_PIN` | Code PIN d'abonné TheTVDB (si requis par votre clé). |
+| `OMDB_API_KEY` | Clé API OMDb utilisée pour récupérer les épisodes IMDb via `/api/episodes/imdb`. |
+
+> Ces clés restent strictement côté serveur (ne jamais les préfixer par `VITE_`). Sur un hébergement purement statique (sans exécution de `server.ts`), les utilisateurs doivent saisir leurs clés dans **Paramètres**.
+
+### Valeurs par défaut côté client (`VITE_DEFAULT_*`)
+
+Ces variables définissent les réglages initiaux de l'application (embarqués au build par Vite). Tant qu'un utilisateur n'a pas modifié un réglage dans l'interface, la valeur de la variable d'environnement est utilisée ; dès qu'il le modifie, son choix est sauvegardé dans `localStorage` et devient prioritaire.
+
+| Variable | Défaut | Format / valeurs acceptées |
+| --- | --- | --- |
+| `VITE_DEFAULT_PRIMARY_LANGUAGE` | `fr-FR` | Code langue BCP-47 (ex. `fr-FR`, `en-US`, `es-ES`). |
+| `VITE_DEFAULT_SECONDARY_LANGUAGE` | *(vide)* | Code langue BCP-47 (ex. `en-US`). Laisser vide pour désactiver. Ignorée si même langue de base que la langue principale. |
+| `VITE_DEFAULT_SOURCES` | `tmdb` | Liste séparée par des virgules parmi `tmdb`, `tvdb`, `imdb` (ex. `tmdb,tvdb`). |
+| `VITE_DEFAULT_SYNC_MODE` | `numbering` | `numbering`, `name` ou `date`. |
+| `VITE_DEFAULT_SEASONS_COLLAPSED` | `false` | `true` / `false` (accepte aussi `1` / `0`, `yes` / `no`, `oui` / `non`). |
+| `VITE_DEFAULT_NAME_SYNC_THRESHOLD` | `72` | Pourcentage (`40` à `95`) ou ratio (`0.40` à `0.95`). |
+| `VITE_DEFAULT_NAME_SYNC_DATE_BONUS` | `20` | Pourcentage (`0` à `40`) ou ratio (`0` à `0.40`). |
+| `VITE_DEFAULT_NAME_SYNC_NUMBER_BONUS` | `15` | Pourcentage (`0` à `40`) ou ratio (`0` à `0.40`). |
+
+Le bouton **Réinitialiser** des seuils et bonus de synchronisation par nom dans **Paramètres** revient également aux valeurs définies par ces variables d'environnement.
+
+## Déploiement sur Vercel
+
+- Commande d'installation : `npm install`
+- Commande de build : `npm run build`
+- Pensez à redéployer après toute modification d'une variable `VITE_DEFAULT_*`, car Vite les injecte au moment du build.

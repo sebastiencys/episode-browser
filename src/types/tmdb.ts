@@ -11,6 +11,7 @@ export interface NameSyncConfig {
 }
 
 export interface ServerSourcesStatus {
+  tmdbConfiguredOnServer: boolean;
   tvdbConfiguredOnServer: boolean;
   omdbConfiguredOnServer: boolean;
 }

@@ -30,10 +30,14 @@ import type {
   TmdbShowSummary,
   TvdbSeasonType,
 } from './types/tmdb';
+import {
+  APP_DEFAULTS,
+  sanitizeDefaultSources,
+  sanitizeDefaultSyncMode,
+} from './utils/appDefaults';
 import { filterEpisodes, normalizeGenres } from './utils/episodeSearch';
 import {
   alignEpisodesAcrossSources,
-  DEFAULT_NAME_SYNC_CONFIG,
   sanitizeNameSyncConfig,
   sortSourcesCanonical,
 } from './utils/episodeSync';
@@ -68,29 +72,13 @@ const DEFAULT_SOURCES_KEY = 'tmdb_default_sources';
 const DEFAULT_SYNC_MODE_KEY = 'tmdb_default_sync_mode';
 const MANUAL_EXTERNAL_IDS_KEY = 'tmdb_manual_external_ids';
 
-const VALID_SOURCES: EpisodeSource[] = ['tmdb', 'tvdb', 'imdb'];
-const VALID_SYNC_MODES: EpisodeSyncMode[] = ['numbering', 'name', 'date'];
-
-function sanitizeDefaultSources(raw: unknown): EpisodeSource[] {
-  if (!Array.isArray(raw)) return ['tmdb'];
-  const filtered = raw.filter(
-    (s): s is EpisodeSource =>
-      typeof s === 'string' && VALID_SOURCES.includes(s as EpisodeSource)
-  );
-  const sorted = sortSourcesCanonical(filtered);
-  return sorted.length > 0 ? sorted : ['tmdb'];
-}
-
-function sanitizeDefaultSyncMode(raw: unknown): EpisodeSyncMode {
-  return typeof raw === 'string' && VALID_SYNC_MODES.includes(raw as EpisodeSyncMode)
-    ? (raw as EpisodeSyncMode)
-    : 'numbering';
-}
-
 const MAX_RECENT_SEARCHES = 8;
 const MAX_DETAILED_SHOWS = 24;
 
 function getDefaultSecondaryLanguage(): string {
+  if (APP_DEFAULTS.secondaryLanguage) {
+    return APP_DEFAULTS.secondaryLanguage;
+  }
   try {
     if (localStorage.getItem(LEGACY_INCLUDE_EN_STORAGE_KEY) === 'true') {
       return 'en-US';
@@ -132,9 +120,9 @@ export default function App() {
 
   const [primaryLanguage, setPrimaryLanguage] = useLocalStorageState<string>(
     PRIMARY_LANG_STORAGE_KEY,
-    DEFAULT_PRIMARY_LANGUAGE,
-    raw => normalizeLocaleCode(raw, DEFAULT_PRIMARY_LANGUAGE),
-    val => normalizeLocaleCode(val, DEFAULT_PRIMARY_LANGUAGE)
+    APP_DEFAULTS.primaryLanguage,
+    raw => normalizeLocaleCode(raw, APP_DEFAULTS.primaryLanguage),
+    val => normalizeLocaleCode(val, APP_DEFAULTS.primaryLanguage)
   );
 
   const [secondaryLanguage, setSecondaryLanguage] = useLocalStorageState<string>(
@@ -147,7 +135,7 @@ export default function App() {
   const [seasonsCollapsedPreference, setSeasonsCollapsedPreference] =
     useLocalStorageState<boolean>(
       COLLAPSED_STORAGE_KEY,
-      false,
+      APP_DEFAULTS.seasonsCollapsed,
       raw => raw === 'true',
       val => String(val)
     );
@@ -213,21 +201,21 @@ export default function App() {
 
   const [nameSyncConfig, setNameSyncConfig] = useLocalStorageState<NameSyncConfig>(
     NAME_SYNC_CONFIG_KEY,
-    DEFAULT_NAME_SYNC_CONFIG,
+    APP_DEFAULTS.nameSyncConfig,
     raw => sanitizeNameSyncConfig(JSON.parse(raw)),
     val => JSON.stringify(sanitizeNameSyncConfig(val))
   );
 
   const [defaultSources, setDefaultSources] = useLocalStorageState<EpisodeSource[]>(
     DEFAULT_SOURCES_KEY,
-    ['tmdb'],
+    APP_DEFAULTS.defaultSources,
     raw => sanitizeDefaultSources(JSON.parse(raw)),
     val => JSON.stringify(sanitizeDefaultSources(val))
   );
 
   const [defaultSyncMode, setDefaultSyncMode] = useLocalStorageState<EpisodeSyncMode>(
     DEFAULT_SYNC_MODE_KEY,
-    'numbering',
+    APP_DEFAULTS.defaultSyncMode,
     raw => sanitizeDefaultSyncMode(raw),
     val => sanitizeDefaultSyncMode(val)
   );
@@ -240,9 +228,11 @@ export default function App() {
   );
 
   const [serverSourcesStatus, setServerSourcesStatus] = useState<ServerSourcesStatus>({
+    tmdbConfiguredOnServer: false,
     tvdbConfiguredOnServer: false,
     omdbConfiguredOnServer: false,
   });
+  const hasTmdbAccess = Boolean(apiKey.trim() || serverSourcesStatus.tmdbConfiguredOnServer);
   const [showSourceSettings, setShowSourceSettings] = useState(false);
 
   const [errorMsg, setErrorMsg] = useState('');
@@ -369,7 +359,7 @@ export default function App() {
     async (id: number, previewShow?: TmdbShowSummary) => {
       setErrorMsg('');
 
-      if (!apiKey) {
+      if (!hasTmdbAccess) {
         setErrorMsg("Entrez votre clé API TMDB dans Paramètres d'abord.");
         setShowSourceSettings(true);
         return;
@@ -397,6 +387,7 @@ export default function App() {
     },
     [
       apiKey,
+      hasTmdbAccess,
       addRecentShow,
       openLoadedBundle,
       primaryLanguage,
@@ -427,7 +418,7 @@ export default function App() {
         return;
       }
 
-      if (!apiKey) {
+      if (!hasTmdbAccess) {
         setErrorMsg("Entrez votre clé API TMDB dans Paramètres d'abord.");
         setShowSourceSettings(true);
         return;
@@ -460,7 +451,7 @@ export default function App() {
         setIsSearching(false);
       }
     },
-    [apiKey, addRecentSearch, handleLoadShowById, primaryLanguage]
+    [apiKey, hasTmdbAccess, addRecentSearch, handleLoadShowById, primaryLanguage]
   );
 
   const handleGoBack = useCallback(() => {
@@ -761,7 +752,7 @@ export default function App() {
 
       if (!activeShow) return;
 
-      if (apiKey) {
+      if (hasTmdbAccess) {
         void reloadTmdbInPlace(activeShow.id, apiKey, cleanPrimary, cleanSecondary);
       }
       if (selectedSources.includes('tvdb')) {
@@ -774,6 +765,7 @@ export default function App() {
     [
       activeShow,
       apiKey,
+      hasTmdbAccess,
       loadExternalSource,
       primaryLanguage,
       reloadTmdbInPlace,
@@ -802,7 +794,7 @@ export default function App() {
       setSourceSecondaryLanguageCache({});
       setSourceErrors({});
       if (activeShow) {
-        if (keys.apiKey) {
+        if (keys.apiKey.trim() || serverSourcesStatus.tmdbConfiguredOnServer) {
           void reloadTmdbInPlace(activeShow.id, keys.apiKey, primaryLanguage, secondaryLanguage);
         }
         for (const src of selectedSources) {
@@ -822,6 +814,7 @@ export default function App() {
       reloadTmdbInPlace,
       secondaryLanguage,
       selectedSources,
+      serverSourcesStatus.tmdbConfiguredOnServer,
       setApiKey,
       setOmdbApiKey,
       setTvdbApiKey,
@@ -1136,6 +1129,7 @@ export default function App() {
               onSelectShow={show => handleLoadShowById(show.id, show)}
               onSelectShowById={id => handleLoadShowById(id)}
               apiKey={apiKey}
+              tmdbConfiguredOnServer={serverSourcesStatus.tmdbConfiguredOnServer}
               primaryLanguage={primaryLanguage}
               recentShows={recentShows}
               recentSearches={recentSearches}
@@ -1286,7 +1280,7 @@ export default function App() {
                 collapseEpoch={collapseEpoch}
                 onRemoveSource={handleRemoveSource}
                 onRetrySource={src => {
-                  if (src === 'tmdb' && apiKey) {
+                  if (src === 'tmdb' && hasTmdbAccess) {
                     void reloadTmdbInPlace(
                       activeShow.id,
                       apiKey,

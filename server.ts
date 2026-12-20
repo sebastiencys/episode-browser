@@ -12,6 +12,10 @@ import {
   validateImdbRequest,
   validateTvdbRequest,
 } from './server/sourceProviders.ts';
+import {
+  fetchTmdbViaProxyServer,
+  validateTmdbProxyRequest,
+} from './server/tmdbProxy.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -27,9 +31,30 @@ async function startServer() {
 
   app.get('/api/sources/status', (_req: Request, res: Response) => {
     res.json({
+      tmdbConfiguredOnServer: Boolean(process.env.TMDB_API_KEY?.trim()),
       tvdbConfiguredOnServer: Boolean(process.env.TVDB_API_KEY?.trim()),
       omdbConfiguredOnServer: Boolean(process.env.OMDB_API_KEY?.trim()),
     });
+  });
+
+  app.post('/api/tmdb', async (req: Request, res: Response) => {
+    try {
+      const validated = validateTmdbProxyRequest(req.body, {
+        TMDB_API_KEY: process.env.TMDB_API_KEY,
+      });
+      const result = await fetchTmdbViaProxyServer(validated);
+      if (result.retryAfter) {
+        res.setHeader('Retry-After', result.retryAfter);
+      }
+      res.status(result.status).json(result.data);
+    } catch (err) {
+      if (err instanceof ProviderValidationError || err instanceof ProviderUpstreamError) {
+        res.status(err.status).json({ error: err.message });
+        return;
+      }
+      console.error('TMDB proxy error:', err instanceof Error ? err.message : 'Unknown error');
+      res.status(502).json({ error: 'Impossible de joindre TMDB depuis le serveur.' });
+    }
   });
 
   app.post('/api/episodes/tvdb', async (req: Request, res: Response) => {

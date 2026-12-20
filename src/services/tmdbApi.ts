@@ -241,17 +241,30 @@ async function tmdbFetch<T>(
   params: Record<string, string> = {},
   language: TitleLanguage = DEFAULT_PRIMARY_LANGUAGE
 ): Promise<T> {
-  const url = new URL(BASE + path);
-  url.searchParams.set('api_key', apiKey);
-  url.searchParams.set('language', normalizeLocaleCode(language, DEFAULT_PRIMARY_LANGUAGE));
-  for (const [k, v] of Object.entries(params)) {
-    url.searchParams.set(k, v);
+  const normalizedLang = normalizeLocaleCode(language, DEFAULT_PRIMARY_LANGUAGE);
+  const trimmedKey = apiKey.trim();
+  const useServerProxy = trimmedKey.length === 0;
+
+  let directUrl: URL | null = null;
+  if (!useServerProxy) {
+    directUrl = new URL(BASE + path);
+    directUrl.searchParams.set('api_key', trimmedKey);
+    directUrl.searchParams.set('language', normalizedLang);
+    for (const [k, v] of Object.entries(params)) {
+      directUrl.searchParams.set(k, v);
+    }
   }
 
   for (let attempt = 0; attempt <= MAX_TMDB_429_RETRIES; attempt += 1) {
     let response: Response;
     try {
-      response = await fetch(url);
+      response = useServerProxy
+        ? await fetch('/api/tmdb', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path, params, language: normalizedLang }),
+          })
+        : await fetch(directUrl!);
     } catch {
       throw new Error('Impossible de joindre TMDB. Vérifiez votre connexion internet.');
     }
@@ -276,8 +289,20 @@ async function tmdbFetch<T>(
       );
     }
 
+    let serverErrorMessage = '';
+    if (useServerProxy) {
+      try {
+        const body = (await response.json()) as { error?: string };
+        if (typeof body?.error === 'string' && body.error.trim()) {
+          serverErrorMessage = body.error.trim();
+        }
+      } catch {
+        // Fall back to standard French status message
+      }
+    }
+
     throw new TmdbApiError(
-      formatTmdbHttpError(response.status, response.statusText),
+      serverErrorMessage || formatTmdbHttpError(response.status, response.statusText),
       response.status
     );
   }
@@ -469,7 +494,11 @@ export async function fetchTmdbShowWithEpisodes(
 export async function fetchServerSourcesStatus(): Promise<ServerSourcesStatus> {
   const response = await fetch('/api/sources/status');
   if (!response.ok) {
-    return { tvdbConfiguredOnServer: false, omdbConfiguredOnServer: false };
+    return {
+      tmdbConfiguredOnServer: false,
+      tvdbConfiguredOnServer: false,
+      omdbConfiguredOnServer: false,
+    };
   }
   return response.json() as Promise<ServerSourcesStatus>;
 }

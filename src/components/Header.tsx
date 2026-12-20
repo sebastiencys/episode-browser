@@ -16,7 +16,8 @@ import type {
   NameSyncConfig,
   ServerSourcesStatus,
 } from '../types/tmdb';
-import { DEFAULT_NAME_SYNC_CONFIG, sortSourcesCanonical } from '../utils/episodeSync';
+import { APP_DEFAULTS } from '../utils/appDefaults';
+import { sortSourcesCanonical } from '../utils/episodeSync';
 import {
   getBaseLanguageCode,
   validateIsoLocale,
@@ -500,16 +501,21 @@ export function Header({
                   <ArrowLeftRight className="w-3.5 h-3.5 text-[#01b4e4]" aria-hidden="true" />
                   <span>Synchronisation par nom — seuil &amp; bonus</span>
                 </div>
-                {(nameSyncConfig.threshold !== DEFAULT_NAME_SYNC_CONFIG.threshold ||
-                  nameSyncConfig.sameDateBonus !== DEFAULT_NAME_SYNC_CONFIG.sameDateBonus ||
-                  nameSyncConfig.sameNumberBonus !== DEFAULT_NAME_SYNC_CONFIG.sameNumberBonus) && (
+                {(nameSyncConfig.threshold !== APP_DEFAULTS.nameSyncConfig.threshold ||
+                  nameSyncConfig.sameDateBonus !== APP_DEFAULTS.nameSyncConfig.sameDateBonus ||
+                  nameSyncConfig.sameNumberBonus !== APP_DEFAULTS.nameSyncConfig.sameNumberBonus) && (
                   <button
                     type="button"
-                    onClick={() => onChangeNameSyncConfig(DEFAULT_NAME_SYNC_CONFIG)}
+                    onClick={() => onChangeNameSyncConfig(APP_DEFAULTS.nameSyncConfig)}
                     className="inline-flex items-center gap-1 text-[11px] text-[#8e90a6] hover:text-[#66d9f7] transition-colors cursor-pointer"
                   >
                     <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                    <span>Réinitialiser (72% / +20% / +15%)</span>
+                    <span>
+                      Réinitialiser (
+                      {Math.round(APP_DEFAULTS.nameSyncConfig.threshold * 100)}% / +
+                      {Math.round(APP_DEFAULTS.nameSyncConfig.sameDateBonus * 100)}% / +
+                      {Math.round(APP_DEFAULTS.nameSyncConfig.sameNumberBonus * 100)}%)
+                    </span>
                   </button>
                 )}
               </div>
@@ -601,9 +607,14 @@ export function Header({
 
             <form onSubmit={handleSaveKeys} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div className="space-y-1">
-                <label htmlFor="api-key-input" className="text-xs font-medium text-[#c7c9d8] block">
-                  Clé API TMDB (v3)
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="api-key-input" className="text-xs font-medium text-[#c7c9d8]">
+                    Clé API TMDB (v3)
+                  </label>
+                  {serverSourcesStatus.tmdbConfiguredOnServer && (
+                    <span className="text-[11px] text-[#90cea1]">Serveur</span>
+                  )}
+                </div>
                 <input
                   id="api-key-input"
                   type="password"
