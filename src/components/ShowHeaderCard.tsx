@@ -17,7 +17,6 @@ import {
 interface ShowHeaderCardProps {
   show: TmdbShowDetails;
   totalEpisodes: number;
-  isDemoMode: boolean;
   selectedSources: EpisodeSource[];
   sourceLanguages: Partial<Record<EpisodeSource, TitleLanguage>>;
   sourceSecondaryLanguages: Partial<Record<EpisodeSource, TitleLanguage>>;
@@ -35,7 +34,6 @@ const TVDB_ORDER_LABELS: Record<TvdbSeasonType, string> = {
 export function ShowHeaderCard({
   show,
   totalEpisodes,
-  isDemoMode,
   selectedSources,
   sourceLanguages,
   sourceSecondaryLanguages,
@@ -57,7 +55,7 @@ export function ShowHeaderCard({
     const langTag = formatProviderLanguageBadge(primary, secondary).fullText;
     if (source === 'tvdb') return `TVDB (${TVDB_ORDER_LABELS[tvdbSeasonType]} · ${langTag})`;
     if (source === 'imdb') return `IMDb (OMDb · ${langTag})`;
-    return isDemoMode ? `TMDB (Démo · ${langTag})` : `TMDB (${langTag})`;
+    return `TMDB (${langTag})`;
   };
 
   const activeSourceLabel = selectedSources.map(formatSourceName).join(' + ');

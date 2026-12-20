@@ -1,6 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { ExternalLink, Film, Play, Search } from 'lucide-react';
-import { DEMO_SHOWS, type DemoShowBundle } from '../data/demoShows';
+import { ExternalLink, Film, Search } from 'lucide-react';
 import { POSTER_THUMB, tmdbShowUrl } from '../services/tmdbApi';
 import type { TmdbShowSummary } from '../types/tmdb';
 import { normalizeGenres } from '../utils/episodeSearch';
@@ -13,7 +12,6 @@ interface ShowSearchViewProps {
   hasSearched: boolean;
   results: TmdbShowSummary[];
   onSelectShow: (show: TmdbShowSummary) => void;
-  onSelectDemoShow: (bundle: DemoShowBundle) => void;
 }
 
 function ResultPoster({ posterPath, title }: { posterPath?: string | null; title: string }) {
@@ -49,7 +47,6 @@ export function ShowSearchView({
   hasSearched,
   results,
   onSelectShow,
-  onSelectDemoShow,
 }: ShowSearchViewProps) {
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -82,43 +79,6 @@ export function ShowSearchView({
           {isSearching ? 'Recherche...' : 'Rechercher'}
         </button>
       </form>
-
-      {!hasSearched && !isSearching && (
-        <section
-          aria-label="Séries de démonstration"
-          className="pt-2 space-y-3"
-        >
-          <div>
-            <h2 className="text-sm font-semibold text-[#e6e7ef]">
-              Explorer immédiatement sans clé API
-            </h2>
-            <p className="text-xs text-[#8e90a6] mt-0.5">
-              Chargez une série de démonstration pour inspecter les finaux de saison, de mi-saison et de série.
-            </p>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            {DEMO_SHOWS.map(bundle => (
-              <button
-                key={bundle.show.id}
-                type="button"
-                onClick={() => onSelectDemoShow(bundle)}
-                className="group text-left bg-[#141418] hover:bg-[#1c1c23] border border-[#272732] hover:border-[#01b4e4]/60 rounded-xl p-4 transition-colors cursor-pointer"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-display font-semibold text-sm text-[#e6e7ef] group-hover:text-[#01b4e4] transition-colors">
-                    {bundle.show.name}
-                  </span>
-                  <Play
-                    className="w-3.5 h-3.5 text-[#01b4e4] opacity-75 group-hover:opacity-100 shrink-0"
-                    aria-hidden="true"
-                  />
-                </div>
-                <p className="text-xs text-[#8e90a6] mt-1">{bundle.tagline}</p>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
 
       {isSearching && (
         <div className="py-10 text-center text-sm text-[#8e90a6]" role="status">

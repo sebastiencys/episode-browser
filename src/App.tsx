@@ -6,7 +6,6 @@ import { Header } from './components/Header';
 import { HistoryPanels } from './components/HistoryPanels';
 import { ShowHeaderCard } from './components/ShowHeaderCard';
 import { ShowSearchView } from './components/ShowSearchView';
-import { findDemoShowById, type DemoShowBundle } from './data/demoShows';
 import { useLocalStorageState } from './hooks/useLocalStorageState';
 import {
   fetchImdbEpisodesViaProxy,
@@ -201,7 +200,6 @@ export default function App() {
   const [sourceErrors, setSourceErrors] = useState<Partial<Record<EpisodeSource, string>>>({});
 
   const [isLoadingShow, setIsLoadingShow] = useState(false);
-  const [isDemoMode, setIsDemoMode] = useState(false);
 
   const [epQuery, setEpQuery] = useState('');
   const [selectedSeason, setSelectedSeason] = useState('all');
@@ -264,8 +262,8 @@ export default function App() {
   );
 
   const openLoadedBundle = useCallback(
-    (show: TmdbShowDetails, rawEpisodes: RawEpisode[], demo: boolean) => {
-      const resolvedLang: TitleLanguage = demo ? 'fr-FR' : show.language || primaryLanguage;
+    (show: TmdbShowDetails, rawEpisodes: RawEpisode[]) => {
+      const resolvedLang: TitleLanguage = show.language || primaryLanguage;
       const showWithLang: TmdbShowDetails = { ...show, language: resolvedLang };
       const episodesWithLang = rawEpisodes.map(ep => ({
         ...ep,
@@ -284,7 +282,6 @@ export default function App() {
       setTvdbSeasonType('default');
       setSourceErrors({});
       setSourceLoading({});
-      setIsDemoMode(demo);
       setEpQuery('');
       setSelectedSeason('all');
       setSearchResults([]);
@@ -294,22 +291,9 @@ export default function App() {
     [addRecentShow, primaryLanguage]
   );
 
-  const handleLoadDemoShow = useCallback(
-    (bundle: DemoShowBundle) => {
-      openLoadedBundle(bundle.show, bundle.episodes, true);
-    },
-    [openLoadedBundle]
-  );
-
   const handleLoadShowById = useCallback(
     async (id: number, previewShow?: TmdbShowSummary) => {
       setErrorMsg('');
-      const demoFallback = findDemoShowById(id);
-
-      if (!apiKey && demoFallback) {
-        handleLoadDemoShow(demoFallback);
-        return;
-      }
 
       if (!apiKey) {
         setErrorMsg("Entrez votre clé API TMDB dans Paramètres d'abord.");
@@ -329,7 +313,7 @@ export default function App() {
           primaryLanguage,
           secondaryLanguage
         );
-        openLoadedBundle(show, episodes, false);
+        openLoadedBundle(show, episodes);
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Erreur lors du chargement TMDB';
         setErrorMsg(message);
@@ -340,7 +324,6 @@ export default function App() {
     [
       apiKey,
       addRecentShow,
-      handleLoadDemoShow,
       openLoadedBundle,
       primaryLanguage,
       secondaryLanguage,
@@ -398,7 +381,6 @@ export default function App() {
     setSyncMode('numbering');
     setSourceErrors({});
     setSourceLoading({});
-    setIsDemoMode(false);
     setSearchResults([]);
     setSearchQuery('');
     setHasSearched(false);
@@ -529,7 +511,6 @@ export default function App() {
         const classified = classifyEpisodesWithFinales(episodes, show);
         setActiveShow(show);
         setTmdbEpisodes(classified);
-        setIsDemoMode(false);
         addRecentShow(show);
       } catch (err) {
         if (activeShowIdRef.current !== showId) return;
@@ -586,7 +567,7 @@ export default function App() {
 
       if (!activeShow) return;
 
-      if (apiKey && !isDemoMode) {
+      if (apiKey) {
         void reloadTmdbInPlace(activeShow.id, apiKey, cleanPrimary, cleanSecondary);
       }
       if (selectedSources.includes('tvdb')) {
@@ -599,7 +580,6 @@ export default function App() {
     [
       activeShow,
       apiKey,
-      isDemoMode,
       loadExternalSource,
       primaryLanguage,
       reloadTmdbInPlace,
@@ -618,7 +598,6 @@ export default function App() {
       tvdbPin: string;
       omdbApiKey: string;
     }) => {
-      const tmdbKeyChanged = keys.apiKey !== apiKey;
       setApiKey(keys.apiKey);
       setTvdbApiKey(keys.tvdbApiKey);
       setTvdbPin(keys.tvdbPin);
@@ -629,7 +608,7 @@ export default function App() {
       setSourceSecondaryLanguageCache({});
       setSourceErrors({});
       if (activeShow) {
-        if (keys.apiKey && (!isDemoMode || tmdbKeyChanged)) {
+        if (keys.apiKey) {
           void reloadTmdbInPlace(activeShow.id, keys.apiKey, primaryLanguage, secondaryLanguage);
         }
         for (const src of selectedSources) {
@@ -644,8 +623,6 @@ export default function App() {
     },
     [
       activeShow,
-      apiKey,
-      isDemoMode,
       loadExternalSource,
       primaryLanguage,
       reloadTmdbInPlace,
@@ -696,68 +673,24 @@ export default function App() {
       getBaseLanguageCode(secondaryLanguage) !== getBaseLanguageCode(primaryLanguage)
   );
 
-  const effectiveTmdbLanguage = useMemo<TitleLanguage>(() => {
-    if (!isDemoMode) return activeShow?.language || primaryLanguage;
-    const pBase = getBaseLanguageCode(primaryLanguage);
-    return pBase === 'en' || pBase === 'fr' ? primaryLanguage : 'fr-FR';
-  }, [activeShow?.language, isDemoMode, primaryLanguage]);
+  const effectiveTmdbLanguage = useMemo<TitleLanguage>(
+    () => activeShow?.language || primaryLanguage,
+    [activeShow?.language, primaryLanguage]
+  );
 
-  const effectiveTmdbSecondaryLanguage = useMemo<TitleLanguage | undefined>(() => {
-    if (!hasSecondaryLanguage) return undefined;
-    if (!isDemoMode) return secondaryLanguage;
-    const pBase = getBaseLanguageCode(effectiveTmdbLanguage);
-    const sBase = getBaseLanguageCode(secondaryLanguage);
-    if (pBase === 'fr' && sBase === 'en') return secondaryLanguage;
-    if (pBase === 'en' && sBase === 'fr') return secondaryLanguage;
-    return undefined;
-  }, [effectiveTmdbLanguage, hasSecondaryLanguage, isDemoMode, secondaryLanguage]);
+  const effectiveTmdbSecondaryLanguage = useMemo<TitleLanguage | undefined>(
+    () => (hasSecondaryLanguage ? secondaryLanguage : undefined),
+    [hasSecondaryLanguage, secondaryLanguage]
+  );
 
   const effectiveTmdbEpisodes = useMemo<ClassifiedEpisode[]>(() => {
-    if (!isDemoMode) {
-      if (hasSecondaryLanguage) return tmdbEpisodes;
-      return tmdbEpisodes.map(ep =>
-        ep.secondaryTitle || ep.secondaryLanguage
-          ? { ...ep, secondaryTitle: undefined, secondaryLanguage: undefined }
-          : ep
-      );
-    }
-
-    const pBase = getBaseLanguageCode(primaryLanguage);
-    const sBase = hasSecondaryLanguage ? getBaseLanguageCode(secondaryLanguage) : '';
-
-    return tmdbEpisodes.map(ep => {
-      const frTitle = ep.title;
-      const enTitle = ep.secondaryTitle || '';
-
-      if (pBase === 'en' && enTitle) {
-        const showFrAsSecondary =
-          sBase === 'fr' && frTitle.toLowerCase() !== enTitle.toLowerCase();
-        return {
-          ...ep,
-          title: enTitle,
-          language: primaryLanguage,
-          secondaryTitle: showFrAsSecondary ? frTitle : undefined,
-          secondaryLanguage: showFrAsSecondary ? secondaryLanguage : undefined,
-        };
-      }
-
-      const showEnAsSecondary =
-        sBase === 'en' && enTitle.length > 0 && enTitle.toLowerCase() !== frTitle.toLowerCase();
-      return {
-        ...ep,
-        language: effectiveTmdbLanguage,
-        secondaryTitle: showEnAsSecondary ? enTitle : undefined,
-        secondaryLanguage: showEnAsSecondary ? secondaryLanguage : undefined,
-      };
-    });
-  }, [
-    effectiveTmdbLanguage,
-    hasSecondaryLanguage,
-    isDemoMode,
-    primaryLanguage,
-    secondaryLanguage,
-    tmdbEpisodes,
-  ]);
+    if (hasSecondaryLanguage) return tmdbEpisodes;
+    return tmdbEpisodes.map(ep =>
+      ep.secondaryTitle || ep.secondaryLanguage
+        ? { ...ep, secondaryTitle: undefined, secondaryLanguage: undefined }
+        : ep
+    );
+  }, [hasSecondaryLanguage, tmdbEpisodes]);
 
   const tvdbCacheKey = activeShow
     ? `${activeShow.id}:tvdb:${tvdbSeasonType}:${primaryLanguage}:${hasSecondaryLanguage ? secondaryLanguage : 'none'}`
@@ -990,7 +923,6 @@ export default function App() {
               hasSearched={hasSearched}
               results={searchResults}
               onSelectShow={show => handleLoadShowById(show.id, show)}
-              onSelectDemoShow={handleLoadDemoShow}
             />
 
             <HistoryPanels
@@ -1047,7 +979,6 @@ export default function App() {
                   : { ...activeShow, language: effectiveTmdbLanguage, secondaryName: undefined }
               }
               totalEpisodes={headerEpisodeCount}
-              isDemoMode={isDemoMode}
               selectedSources={selectedSources}
               sourceLanguages={sourceLanguages}
               sourceSecondaryLanguages={sourceSecondaryLanguages}
