@@ -2,8 +2,35 @@ import type {
   ClassifiedEpisode,
   EpisodeSource,
   EpisodeSyncMode,
+  NameSyncConfig,
 } from '../types/tmdb';
 import { episodeMatchesQuery } from './episodeSearch';
+
+export const DEFAULT_NAME_SYNC_CONFIG: NameSyncConfig = {
+  threshold: 0.72,
+  sameDateBonus: 0.2,
+  sameNumberBonus: 0.15,
+};
+
+function clampStep(val: unknown, min: number, max: number, fallback: number): number {
+  const num = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(num)) return fallback;
+  const clamped = Math.min(max, Math.max(min, num));
+  return Math.round(clamped * 100) / 100;
+}
+
+export function sanitizeNameSyncConfig(raw?: Partial<NameSyncConfig> | null): NameSyncConfig {
+  return {
+    threshold: clampStep(raw?.threshold, 0.4, 0.95, DEFAULT_NAME_SYNC_CONFIG.threshold),
+    sameDateBonus: clampStep(raw?.sameDateBonus, 0, 0.4, DEFAULT_NAME_SYNC_CONFIG.sameDateBonus),
+    sameNumberBonus: clampStep(
+      raw?.sameNumberBonus,
+      0,
+      0.4,
+      DEFAULT_NAME_SYNC_CONFIG.sameNumberBonus
+    ),
+  };
+}
 
 export interface EpisodeRowDiffs {
   hasMissing: boolean;
@@ -53,14 +80,31 @@ function tokenizeTitle(normTitle: string): string[] {
   return normTitle.split(/\s+/).filter(Boolean);
 }
 
+const PART_MARKER_PREFIX_RE =
+  /\b(?:part|partie|pt|ep|episode|chap|chapter|chapitre|act|acte|vol|volume|saison|season|tome|num|numero|no)\s*\d+\b/;
+const PART_MARKER_SUFFIX_RE =
+  /\b\d+(?:er|re|ere|eme|e|st|nd|rd|th)?\s+(?:part|partie|pt|ep|episode|chap|chapter|chapitre|act|acte|vol|volume|saison|season|tome)\b/;
+
+function hasPartNumberMarker(normTitle: string): boolean {
+  return PART_MARKER_PREFIX_RE.test(normTitle) || PART_MARKER_SUFFIX_RE.test(normTitle);
+}
+
+function hasConflictingDigits(aNorm: string, bNorm: string): boolean {
+  const aDigits = extractTitleDigits(aNorm);
+  const bDigits = extractTitleDigits(bNorm);
+  if (!aDigits && !bDigits) return false;
+  if (aDigits && bDigits) return aDigits !== bDigits;
+  // Only one title contains digits: block only when paired with a part/episode marker
+  // (e.g. "Part 2", "Partie 1", "Episode 13", "2e partie") so prose numbers like "17 ans" still match.
+  return hasPartNumberMarker(aDigits ? aNorm : bNorm);
+}
+
 function titleSimilarity(aNorm: string, bNorm: string): number {
   if (!aNorm || !bNorm) return 0;
   if (aNorm === bNorm) return 1;
 
-  // Prevent e.g. "Part 1" matching "Part 2"
-  const aDigits = extractTitleDigits(aNorm);
-  const bDigits = extractTitleDigits(bNorm);
-  if ((aDigits || bDigits) && aDigits !== bDigits) {
+  // Prevent e.g. "Part 1" matching "Part 2" or "Finale" matching "Finale (Partie 2)"
+  if (hasConflictingDigits(aNorm, bNorm)) {
     return 0;
   }
 
@@ -94,6 +138,13 @@ function titleSimilarity(aNorm: string, bNorm: string): number {
     tokenJaccard >= 0.5
   ) {
     return Math.max(tokenJaccard, 0.8);
+  }
+
+  if (intersection >= 2 && aSet.size >= 2 && bSet.size >= 2) {
+    // Allow partial title overlap (e.g. "Affaire Berrehouc • ..." vs "Affaire Katell Berrehouc")
+    // to contribute modestly so it can match when reinforced by same date / numbering bonuses.
+    const containment = intersection / Math.min(aSet.size, bSet.size);
+    return Math.max(tokenJaccard, containment * 0.72);
   }
 
   return tokenJaccard;
@@ -202,8 +253,11 @@ function getCandidateNormTitles(ep: ClassifiedEpisode): string[] {
 function buildRowsByName(
   sources: EpisodeSource[],
   episodesBySource: Partial<Record<EpisodeSource, ClassifiedEpisode[]>>,
-  loadedSources: EpisodeSource[]
+  loadedSources: EpisodeSource[],
+  nameSyncConfig: NameSyncConfig = DEFAULT_NAME_SYNC_CONFIG
 ): AlignedEpisodeRow[] {
+  const config = sanitizeNameSyncConfig(nameSyncConfig);
+
   interface NameBucket {
     id: number;
     normTitles: string[];
@@ -211,6 +265,15 @@ function buildRowsByName(
     anchorEpisode: number;
     cells: Partial<Record<EpisodeSource, ClassifiedEpisode | null>>;
   }
+
+  const bucketHasAir = (bucket: NameBucket, air: string): boolean => {
+    if (!air) return false;
+    return Object.values(bucket.cells).some(cell => cell && cell.air.trim() === air);
+  };
+
+  const bucketHasNumber = (bucket: NameBucket, s: number, e: number): boolean => {
+    return Object.values(bucket.cells).some(cell => cell && cell.s === s && cell.e === e);
+  };
 
   const buckets: NameBucket[] = [];
   let nextId = 1;
@@ -220,7 +283,7 @@ function buildRowsByName(
     const usedBucketIds = new Set<number>();
     const pendingFuzzy: Array<{ ep: ClassifiedEpisode; norms: string[] }> = [];
 
-    // Pass 1: exact normalized title match (against primary or English title)
+    // Pass 1: exact normalized title match (against primary or secondary title)
     for (const ep of list) {
       const norms = getCandidateNormTitles(ep);
       if (norms.length === 0) {
@@ -242,27 +305,33 @@ function buildRowsByName(
       }
     }
 
-    // Pass 2: high-confidence fuzzy title match
+    // Pass 2: configurable fuzzy title match with optional same-date / same-number bonuses
     for (const { ep, norms } of pendingFuzzy) {
       let bestBucket: NameBucket | null = null;
-      let bestScore = 0;
+      let bestRankScore = 0;
+      const epAir = ep.air.trim();
 
       if (norms.length > 0) {
         for (const b of buckets) {
           if (usedBucketIds.has(b.id) || b.normTitles.length === 0) continue;
-          let maxSim = 0;
+          let maxTitleSim = 0;
           for (const epNorm of norms) {
             for (const bNorm of b.normTitles) {
               const sim = titleSimilarity(epNorm, bNorm);
-              if (sim > maxSim) maxSim = sim;
+              if (sim > maxTitleSim) maxTitleSim = sim;
             }
           }
-          if (maxSim >= 0.72) {
-            // Slight tie-breaker bonus for matching season
-            const seasonBonus = b.anchorSeason === ep.s ? 0.05 : 0;
-            const totalScore = maxSim + seasonBonus;
-            if (totalScore > bestScore) {
-              bestScore = totalScore;
+          if (maxTitleSim <= 0) continue;
+
+          const dateBonus = bucketHasAir(b, epAir) ? config.sameDateBonus : 0;
+          const numberBonus = bucketHasNumber(b, ep.s, ep.e) ? config.sameNumberBonus : 0;
+          const combinedScore = Math.min(1, maxTitleSim + dateBonus + numberBonus);
+
+          if (combinedScore >= config.threshold) {
+            // Tiny tie-breaker for matching season without bypassing the configured threshold
+            const rankScore = combinedScore + (b.anchorSeason === ep.s ? 0.01 : 0);
+            if (rankScore > bestRankScore) {
+              bestRankScore = rankScore;
               bestBucket = b;
             }
           }
@@ -392,6 +461,7 @@ export function alignEpisodesAcrossSources(options: {
   syncMode: EpisodeSyncMode;
   query: string;
   season: string;
+  nameSyncConfig?: NameSyncConfig;
 }): {
   allRowsCount: number;
   seasonScopedCount: number;
@@ -405,7 +475,12 @@ export function alignEpisodesAcrossSources(options: {
 
   let rows: AlignedEpisodeRow[];
   if (options.syncMode === 'name') {
-    rows = buildRowsByName(orderedSources, options.episodesBySource, activeLoaded);
+    rows = buildRowsByName(
+      orderedSources,
+      options.episodesBySource,
+      activeLoaded,
+      options.nameSyncConfig
+    );
   } else if (options.syncMode === 'date') {
     rows = buildRowsByDate(orderedSources, options.episodesBySource, activeLoaded);
   } else {

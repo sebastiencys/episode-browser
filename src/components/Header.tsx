@@ -1,10 +1,44 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertCircle, Check, Clapperboard, Globe, SlidersHorizontal, X } from 'lucide-react';
-import type { ServerSourcesStatus } from '../types/tmdb';
+import {
+  AlertCircle,
+  ArrowLeftRight,
+  Check,
+  Clapperboard,
+  Database,
+  Globe,
+  RotateCcw,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
+import type {
+  EpisodeSource,
+  EpisodeSyncMode,
+  NameSyncConfig,
+  ServerSourcesStatus,
+} from '../types/tmdb';
+import { DEFAULT_NAME_SYNC_CONFIG, sortSourcesCanonical } from '../utils/episodeSync';
 import {
   getBaseLanguageCode,
   validateIsoLocale,
 } from '../utils/localeLanguages';
+
+const DEFAULT_SYNC_OPTIONS: Array<{ value: EpisodeSyncMode; label: string; title: string }> = [
+  {
+    value: 'numbering',
+    label: 'Numérotation',
+    title: 'Aligner par saison et numéro (SxxEyy) à l’ouverture',
+  },
+  {
+    value: 'name',
+    label: 'Nom',
+    title: 'Aligner par titre normalisé à l’ouverture',
+  },
+  {
+    value: 'date',
+    label: 'Date',
+    title: 'Aligner par date de diffusion à l’ouverture',
+  },
+];
 
 interface HeaderProps {
   apiKey: string;
@@ -14,6 +48,12 @@ interface HeaderProps {
   primaryLanguage: string;
   secondaryLanguage: string;
   onChangeLanguages: (next: { primaryLanguage: string; secondaryLanguage: string }) => void;
+  defaultSources: EpisodeSource[];
+  onChangeDefaultSources: (next: EpisodeSource[]) => void;
+  defaultSyncMode: EpisodeSyncMode;
+  onChangeDefaultSyncMode: (next: EpisodeSyncMode) => void;
+  nameSyncConfig: NameSyncConfig;
+  onChangeNameSyncConfig: (next: NameSyncConfig) => void;
   onSaveAllKeys: (keys: {
     apiKey: string;
     tvdbApiKey: string;
@@ -34,6 +74,12 @@ export function Header({
   primaryLanguage,
   secondaryLanguage,
   onChangeLanguages,
+  defaultSources,
+  onChangeDefaultSources,
+  defaultSyncMode,
+  onChangeDefaultSyncMode,
+  nameSyncConfig,
+  onChangeNameSyncConfig,
   onSaveAllKeys,
   serverSourcesStatus,
   showSourceSettings,
@@ -147,6 +193,16 @@ export function Header({
     ) {
       setDraftSecondaryLang(check.normalized);
     }
+  };
+
+  const handleToggleDefaultSource = (source: EpisodeSource) => {
+    const exists = defaultSources.includes(source);
+    if (exists) {
+      if (defaultSources.length <= 1) return;
+      onChangeDefaultSources(defaultSources.filter(item => item !== source));
+      return;
+    }
+    onChangeDefaultSources(sortSourcesCanonical([...defaultSources, source]));
   };
 
   return (
@@ -350,6 +406,196 @@ export function Header({
 
               <p className="text-[11px] text-[#777990]">
                 Lorsqu&apos;une langue secondaire est validée, son titre s&apos;affiche entre parenthèses (ex : Le Choix (Cat&apos;s in the Bag...)). IMDb conserve sa langue d&apos;origine.
+              </p>
+            </div>
+
+            <div className="pb-3 border-b border-[#21212b] space-y-2.5">
+              <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#e6e7ef]">
+                <Database className="w-3.5 h-3.5 text-[#01b4e4]" aria-hidden="true" />
+                <span>Vue par défaut (à l&apos;ouverture d&apos;une série)</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <span className="text-xs font-medium text-[#c7c9d8] block">
+                    Providers chargés automatiquement (1 à 3)
+                  </span>
+                  <div
+                    className="inline-flex flex-wrap items-center gap-1.5"
+                    role="group"
+                    aria-label="Providers par défaut"
+                  >
+                    {(['tmdb', 'tvdb', 'imdb'] as EpisodeSource[]).map(src => {
+                      const active = defaultSources.includes(src);
+                      const label = src === 'tmdb' ? 'TMDB' : src === 'tvdb' ? 'TVDB' : 'IMDb (OMDb)';
+                      const activeClasses =
+                        src === 'tmdb'
+                          ? 'bg-[#1a1c26] border-[#01b4e4] text-[#66d9f7]'
+                          : src === 'tvdb'
+                            ? 'bg-[#1a221d] border-[#90cea1] text-[#90cea1]'
+                            : 'bg-amber-500/15 border-amber-400/70 text-amber-300';
+                      return (
+                        <button
+                          key={src}
+                          type="button"
+                          onClick={() => handleToggleDefaultSource(src)}
+                          aria-pressed={active}
+                          title={
+                            active && defaultSources.length === 1
+                              ? `${label} — Au moins 1 provider doit rester actif`
+                              : active
+                                ? `Retirer ${label} du chargement automatique`
+                                : `Charger ${label} automatiquement`
+                          }
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            active
+                              ? activeClasses
+                              : 'bg-[#141418] border-[#2c2c38] text-[#a9abc0] hover:text-[#e6e7ef] hover:bg-[#1f1f29]'
+                          }`}
+                        >
+                          {active && <Check className="w-3 h-3 shrink-0" aria-hidden="true" />}
+                          <span>{label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="text-xs font-medium text-[#c7c9d8] block">
+                    Synchronisation par défaut
+                  </span>
+                  <div
+                    className="inline-flex items-center gap-1 p-0.5 bg-[#141418] border border-[#272732] rounded-md"
+                    role="group"
+                    aria-label="Synchronisation par défaut"
+                  >
+                    {DEFAULT_SYNC_OPTIONS.map(opt => {
+                      const active = defaultSyncMode === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => onChangeDefaultSyncMode(opt.value)}
+                          aria-pressed={active}
+                          title={opt.title}
+                          className={`px-2.5 py-1 text-xs font-semibold rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            active
+                              ? 'bg-[#1c222e] text-[#66d9f7]'
+                              : 'text-[#8e90a6] hover:text-[#e6e7ef]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="pb-3 border-b border-[#21212b] space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#e6e7ef]">
+                  <ArrowLeftRight className="w-3.5 h-3.5 text-[#01b4e4]" aria-hidden="true" />
+                  <span>Synchronisation par nom — seuil &amp; bonus</span>
+                </div>
+                {(nameSyncConfig.threshold !== DEFAULT_NAME_SYNC_CONFIG.threshold ||
+                  nameSyncConfig.sameDateBonus !== DEFAULT_NAME_SYNC_CONFIG.sameDateBonus ||
+                  nameSyncConfig.sameNumberBonus !== DEFAULT_NAME_SYNC_CONFIG.sameNumberBonus) && (
+                  <button
+                    type="button"
+                    onClick={() => onChangeNameSyncConfig(DEFAULT_NAME_SYNC_CONFIG)}
+                    className="inline-flex items-center gap-1 text-[11px] text-[#8e90a6] hover:text-[#66d9f7] transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                    <span>Réinitialiser (72% / +20% / +15%)</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <label htmlFor="name-sync-threshold" className="font-medium text-[#c7c9d8]">
+                      Seuil de correspondance
+                    </label>
+                    <span className="font-semibold text-[#66d9f7] tabular-nums">
+                      {Math.round(nameSyncConfig.threshold * 100)} %
+                    </span>
+                  </div>
+                  <input
+                    id="name-sync-threshold"
+                    type="range"
+                    min={40}
+                    max={95}
+                    step={5}
+                    value={Math.round(nameSyncConfig.threshold * 100)}
+                    onChange={e =>
+                      onChangeNameSyncConfig({
+                        ...nameSyncConfig,
+                        threshold: Number(e.target.value) / 100,
+                      })
+                    }
+                    className="w-full accent-[#01b4e4] cursor-pointer"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <label htmlFor="name-sync-date-bonus" className="font-medium text-[#c7c9d8]">
+                      Bonus date identique
+                    </label>
+                    <span className="font-semibold text-[#90cea1] tabular-nums">
+                      +{Math.round(nameSyncConfig.sameDateBonus * 100)} %
+                    </span>
+                  </div>
+                  <input
+                    id="name-sync-date-bonus"
+                    type="range"
+                    min={0}
+                    max={40}
+                    step={5}
+                    value={Math.round(nameSyncConfig.sameDateBonus * 100)}
+                    onChange={e =>
+                      onChangeNameSyncConfig({
+                        ...nameSyncConfig,
+                        sameDateBonus: Number(e.target.value) / 100,
+                      })
+                    }
+                    className="w-full accent-[#90cea1] cursor-pointer"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <label htmlFor="name-sync-number-bonus" className="font-medium text-[#c7c9d8]">
+                      Bonus numérotation (SxxEyy)
+                    </label>
+                    <span className="font-semibold text-[#90cea1] tabular-nums">
+                      +{Math.round(nameSyncConfig.sameNumberBonus * 100)} %
+                    </span>
+                  </div>
+                  <input
+                    id="name-sync-number-bonus"
+                    type="range"
+                    min={0}
+                    max={40}
+                    step={5}
+                    value={Math.round(nameSyncConfig.sameNumberBonus * 100)}
+                    onChange={e =>
+                      onChangeNameSyncConfig({
+                        ...nameSyncConfig,
+                        sameNumberBonus: Number(e.target.value) / 100,
+                      })
+                    }
+                    className="w-full accent-[#90cea1] cursor-pointer"
+                  />
+                </div>
+              </div>
+
+              <p className="text-[11px] text-[#777990]">
+                En mode Nom, le score combiné (similarité du titre + bonus) doit atteindre ce seuil. Les conflits de numérotation explicites (ex : Part 1 / Part 2) restent bloqués.
               </p>
             </div>
 

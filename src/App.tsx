@@ -18,6 +18,7 @@ import type {
   ClassifiedEpisode,
   EpisodeSource,
   EpisodeSyncMode,
+  NameSyncConfig,
   RawEpisode,
   RecentShowEntry,
   ServerSourcesStatus,
@@ -28,7 +29,12 @@ import type {
   TvdbSeasonType,
 } from './types/tmdb';
 import { filterEpisodes, normalizeGenres } from './utils/episodeSearch';
-import { alignEpisodesAcrossSources, sortSourcesCanonical } from './utils/episodeSync';
+import {
+  alignEpisodesAcrossSources,
+  DEFAULT_NAME_SYNC_CONFIG,
+  sanitizeNameSyncConfig,
+  sortSourcesCanonical,
+} from './utils/episodeSync';
 import { classifyEpisodesWithFinales } from './utils/finaleDetector';
 import {
   DEFAULT_PRIMARY_LANGUAGE,
@@ -48,6 +54,28 @@ const RECENT_SEARCHES_KEY = 'tmdb_recent_searches';
 const RECENT_SHOWS_KEY = 'tmdb_recent_shows';
 const PINNED_GENRES_KEY = 'tmdb_pinned_genres';
 const PINNED_SHOWS_KEY = 'tmdb_pinned_shows';
+const NAME_SYNC_CONFIG_KEY = 'tmdb_name_sync_config';
+const DEFAULT_SOURCES_KEY = 'tmdb_default_sources';
+const DEFAULT_SYNC_MODE_KEY = 'tmdb_default_sync_mode';
+
+const VALID_SOURCES: EpisodeSource[] = ['tmdb', 'tvdb', 'imdb'];
+const VALID_SYNC_MODES: EpisodeSyncMode[] = ['numbering', 'name', 'date'];
+
+function sanitizeDefaultSources(raw: unknown): EpisodeSource[] {
+  if (!Array.isArray(raw)) return ['tmdb'];
+  const filtered = raw.filter(
+    (s): s is EpisodeSource =>
+      typeof s === 'string' && VALID_SOURCES.includes(s as EpisodeSource)
+  );
+  const sorted = sortSourcesCanonical(filtered);
+  return sorted.length > 0 ? sorted : ['tmdb'];
+}
+
+function sanitizeDefaultSyncMode(raw: unknown): EpisodeSyncMode {
+  return typeof raw === 'string' && VALID_SYNC_MODES.includes(raw as EpisodeSyncMode)
+    ? (raw as EpisodeSyncMode)
+    : 'numbering';
+}
 
 const MAX_RECENT_SEARCHES = 8;
 const MAX_DETAILED_SHOWS = 24;
@@ -173,6 +201,27 @@ export default function App() {
     }
   );
 
+  const [nameSyncConfig, setNameSyncConfig] = useLocalStorageState<NameSyncConfig>(
+    NAME_SYNC_CONFIG_KEY,
+    DEFAULT_NAME_SYNC_CONFIG,
+    raw => sanitizeNameSyncConfig(JSON.parse(raw)),
+    val => JSON.stringify(sanitizeNameSyncConfig(val))
+  );
+
+  const [defaultSources, setDefaultSources] = useLocalStorageState<EpisodeSource[]>(
+    DEFAULT_SOURCES_KEY,
+    ['tmdb'],
+    raw => sanitizeDefaultSources(JSON.parse(raw)),
+    val => JSON.stringify(sanitizeDefaultSources(val))
+  );
+
+  const [defaultSyncMode, setDefaultSyncMode] = useLocalStorageState<EpisodeSyncMode>(
+    DEFAULT_SYNC_MODE_KEY,
+    'numbering',
+    raw => sanitizeDefaultSyncMode(raw),
+    val => sanitizeDefaultSyncMode(val)
+  );
+
   const [serverSourcesStatus, setServerSourcesStatus] = useState<ServerSourcesStatus>({
     tvdbConfiguredOnServer: false,
     omdbConfiguredOnServer: false,
@@ -187,14 +236,15 @@ export default function App() {
 
   const [activeShow, setActiveShow] = useState<TmdbShowDetails | null>(null);
   const activeShowIdRef = useRef<number | null>(null);
+  const pendingAutoLoadRef = useRef<TmdbShowDetails | null>(null);
   const [tmdbEpisodes, setTmdbEpisodes] = useState<ClassifiedEpisode[]>([]);
   const [sourceCache, setSourceCache] = useState<Record<string, ClassifiedEpisode[]>>({});
   const [sourceLanguageCache, setSourceLanguageCache] = useState<Record<string, TitleLanguage>>({});
   const [sourceSecondaryLanguageCache, setSourceSecondaryLanguageCache] = useState<
     Record<string, TitleLanguage | undefined>
   >({});
-  const [selectedSources, setSelectedSources] = useState<EpisodeSource[]>(['tmdb']);
-  const [syncMode, setSyncMode] = useState<EpisodeSyncMode>('numbering');
+  const [selectedSources, setSelectedSources] = useState<EpisodeSource[]>(defaultSources);
+  const [syncMode, setSyncMode] = useState<EpisodeSyncMode>(defaultSyncMode);
   const [tvdbSeasonType, setTvdbSeasonType] = useState<TvdbSeasonType>('default');
   const [sourceLoading, setSourceLoading] = useState<Partial<Record<EpisodeSource, boolean>>>({});
   const [sourceErrors, setSourceErrors] = useState<Partial<Record<EpisodeSource, string>>>({});
@@ -272,13 +322,14 @@ export default function App() {
       const classified = classifyEpisodesWithFinales(episodesWithLang, showWithLang);
       addRecentShow(showWithLang);
       activeShowIdRef.current = showWithLang.id;
+      pendingAutoLoadRef.current = showWithLang;
       setActiveShow(showWithLang);
       setTmdbEpisodes(classified);
       setSourceCache({});
       setSourceLanguageCache({});
       setSourceSecondaryLanguageCache({});
-      setSelectedSources(['tmdb']);
-      setSyncMode('numbering');
+      setSelectedSources(defaultSources);
+      setSyncMode(defaultSyncMode);
       setTvdbSeasonType('default');
       setSourceErrors({});
       setSourceLoading({});
@@ -288,7 +339,7 @@ export default function App() {
       setHasSearched(false);
       setErrorMsg('');
     },
-    [addRecentShow, primaryLanguage]
+    [addRecentShow, defaultSources, defaultSyncMode, primaryLanguage]
   );
 
   const handleLoadShowById = useCallback(
@@ -372,13 +423,14 @@ export default function App() {
 
   const handleGoBack = useCallback(() => {
     activeShowIdRef.current = null;
+    pendingAutoLoadRef.current = null;
     setActiveShow(null);
     setTmdbEpisodes([]);
     setSourceCache({});
     setSourceLanguageCache({});
     setSourceSecondaryLanguageCache({});
-    setSelectedSources(['tmdb']);
-    setSyncMode('numbering');
+    setSelectedSources(defaultSources);
+    setSyncMode(defaultSyncMode);
     setSourceErrors({});
     setSourceLoading({});
     setSearchResults([]);
@@ -387,7 +439,7 @@ export default function App() {
     setEpQuery('');
     setSelectedSeason('all');
     setErrorMsg('');
-  }, []);
+  }, [defaultSources, defaultSyncMode]);
 
   const loadExternalSource = useCallback(
     async (
@@ -395,13 +447,15 @@ export default function App() {
       seasonType: TvdbSeasonType,
       options?: {
         force?: boolean;
+        showOverride?: TmdbShowDetails;
         primaryLang?: string;
         secondaryLang?: string;
         overrideKeys?: { tvdbApiKey?: string; tvdbPin?: string; omdbApiKey?: string };
       }
     ) => {
-      if (!activeShow || source === 'tmdb') return;
-      const showId = activeShow.id;
+      const targetShow = options?.showOverride ?? activeShow;
+      if (!targetShow || source === 'tmdb') return;
+      const showId = targetShow.id;
       const effectivePrimaryLang = options?.primaryLang ?? primaryLanguage;
       const effectiveSecondaryLang = options?.secondaryLang ?? secondaryLanguage;
       const cacheKey =
@@ -420,7 +474,7 @@ export default function App() {
 
       try {
         if (source === 'tvdb') {
-          const tvdbId = activeShow.external_ids?.tvdb_id;
+          const tvdbId = targetShow.external_ids?.tvdb_id;
           if (!tvdbId) {
             throw new Error('Identifiant TVDB indisponible pour cette série.');
           }
@@ -438,8 +492,8 @@ export default function App() {
             language: ep.language || result.language,
           }));
           const classified = classifyEpisodesWithFinales(episodesWithLang, {
-            status: activeShow.status,
-            next_episode_to_air: activeShow.next_episode_to_air,
+            status: targetShow.status,
+            next_episode_to_air: targetShow.next_episode_to_air,
           });
           setSourceCache(prev => ({ ...prev, [cacheKey]: classified }));
           setSourceLanguageCache(prev => ({ ...prev, [cacheKey]: result.language }));
@@ -448,11 +502,11 @@ export default function App() {
             [cacheKey]: result.secondaryLanguage,
           }));
         } else {
-          const imdbId = activeShow.external_ids?.imdb_id;
+          const imdbId = targetShow.external_ids?.imdb_id;
           if (!imdbId) {
             throw new Error('Identifiant IMDb indisponible pour cette série.');
           }
-          const tmdbSeasons = (activeShow.seasons || [])
+          const tmdbSeasons = (targetShow.seasons || [])
             .map(s => s.season_number)
             .filter(n => n > 0);
           const result = await fetchImdbEpisodesViaProxy({
@@ -466,8 +520,8 @@ export default function App() {
             language: ep.language || result.language,
           }));
           const classified = classifyEpisodesWithFinales(episodesWithLang, {
-            status: activeShow.status,
-            next_episode_to_air: activeShow.next_episode_to_air,
+            status: targetShow.status,
+            next_episode_to_air: targetShow.next_episode_to_air,
           });
           setSourceCache(prev => ({ ...prev, [cacheKey]: classified }));
           setSourceLanguageCache(prev => ({ ...prev, [cacheKey]: result.language }));
@@ -495,6 +549,17 @@ export default function App() {
       tvdbPin,
     ]
   );
+
+  useEffect(() => {
+    const show = pendingAutoLoadRef.current;
+    if (!show || !activeShow || activeShow.id !== show.id) return;
+    pendingAutoLoadRef.current = null;
+    for (const src of defaultSources) {
+      if (src !== 'tmdb') {
+        void loadExternalSource(src, 'default', { force: true, showOverride: show });
+      }
+    }
+  }, [activeShow, defaultSources, loadExternalSource]);
 
   const reloadTmdbInPlace = useCallback(
     async (showId: number, key: string, nextPrimaryLang: string, nextSecondaryLang: string) => {
@@ -808,8 +873,17 @@ export default function App() {
         syncMode,
         query: epQuery,
         season: selectedSeason,
+        nameSyncConfig,
       }),
-    [epQuery, episodesBySource, loadedSources, selectedSeason, selectedSources, syncMode]
+    [
+      epQuery,
+      episodesBySource,
+      loadedSources,
+      nameSyncConfig,
+      selectedSeason,
+      selectedSources,
+      syncMode,
+    ]
   );
 
   const headerEpisodeCount = useMemo(() => {
@@ -883,6 +957,12 @@ export default function App() {
         primaryLanguage={primaryLanguage}
         secondaryLanguage={secondaryLanguage}
         onChangeLanguages={handleChangeLanguages}
+        defaultSources={defaultSources}
+        onChangeDefaultSources={next => setDefaultSources(sanitizeDefaultSources(next))}
+        defaultSyncMode={defaultSyncMode}
+        onChangeDefaultSyncMode={next => setDefaultSyncMode(sanitizeDefaultSyncMode(next))}
+        nameSyncConfig={nameSyncConfig}
+        onChangeNameSyncConfig={next => setNameSyncConfig(sanitizeNameSyncConfig(next))}
         onSaveAllKeys={handleSaveAllKeys}
         serverSourcesStatus={serverSourcesStatus}
         showSourceSettings={showSourceSettings}

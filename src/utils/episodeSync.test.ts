@@ -197,3 +197,116 @@ test('alignEpisodesAcrossSources aligns FR episode with EN provider via secondar
   assert.equal(result.filteredRows[0].cells.tmdb?.title, 'Le Choix');
   assert.equal(result.filteredRows[0].cells.imdb?.title, "Cat's in the Bag...");
 });
+
+test('alignEpisodesAcrossSources matches prose numbers on one side while blocking conflicting numbers and part/episode markers', () => {
+  const tmdb = [
+    {
+      ...makeEp(1, 13, 'Affaire Stéphanie Fauviaux • La vérité au bout de 17 ans', '2021-04-24'),
+      secondaryTitle: 'Episode 13',
+    },
+    makeEp(2, 1, 'Le final (Partie 2)', '2022-01-02'),
+    makeEp(2, 2, 'La suite (2e partie)', '2022-01-09'),
+    makeEp(2, 3, 'Episode 13', '2022-01-16'),
+    makeEp(2, 4, 'Affaire X • 17 ans', '2022-01-23'),
+    makeEp(2, 5, 'Affaire Y • 10 ans', '2022-01-30'),
+  ];
+  const tvdb = [
+    {
+      ...makeEp(1, 13, 'Affaire Stéphanie Fauviaux', '2021-04-24'),
+      secondaryTitle: 'Stéphanie Fauviaux affair',
+    },
+    makeEp(2, 1, 'Le final', '2022-01-02'),
+    makeEp(2, 2, 'La suite', '2022-01-09'),
+    makeEp(2, 3, 'Episode', '2022-01-16'),
+    makeEp(2, 4, 'Affaire X (17 ans)', '2022-01-23'),
+    makeEp(2, 5, 'Affaire Y (20 ans)', '2022-01-30'),
+  ];
+
+  const result = alignEpisodesAcrossSources({
+    sources: ['tmdb', 'tvdb'],
+    episodesBySource: { tmdb, tvdb },
+    loadedSources: ['tmdb', 'tvdb'],
+    syncMode: 'name',
+    query: '',
+    season: 'all',
+  });
+
+  const s1e13 = result.filteredRows.find(
+    r => r.cells.tmdb?.title === 'Affaire Stéphanie Fauviaux • La vérité au bout de 17 ans'
+  );
+  assert.ok(s1e13);
+  assert.equal(s1e13.cells.tvdb?.title, 'Affaire Stéphanie Fauviaux');
+
+  const affaireX = result.filteredRows.find(r => r.cells.tmdb?.title === 'Affaire X • 17 ans');
+  assert.ok(affaireX);
+  assert.equal(affaireX.cells.tvdb?.title, 'Affaire X (17 ans)');
+
+  const finalPart2 = result.filteredRows.find(r => r.cells.tmdb?.title === 'Le final (Partie 2)');
+  assert.ok(finalPart2);
+  assert.equal(finalPart2.cells.tvdb, null);
+
+  const suite2e = result.filteredRows.find(r => r.cells.tmdb?.title === 'La suite (2e partie)');
+  assert.ok(suite2e);
+  assert.equal(suite2e.cells.tvdb, null);
+
+  const ep13 = result.filteredRows.find(r => r.cells.tmdb?.title === 'Episode 13');
+  assert.ok(ep13);
+  assert.equal(ep13.cells.tvdb, null);
+
+  const affaireY = result.filteredRows.find(r => r.cells.tmdb?.title === 'Affaire Y • 10 ans');
+  assert.ok(affaireY);
+  assert.equal(affaireY.cells.tvdb, null);
+});
+
+test('alignEpisodesAcrossSources uses configurable threshold and same-date/same-number bonuses for partial title matches', () => {
+  const tmdb = [
+    {
+      ...makeEp(1, 6, "Affaire Berrehouc • L'ADN au cœur de l'enquête", '2021-03-06'),
+      secondaryTitle: 'Episode 6',
+    },
+  ];
+  const tvdb = [
+    {
+      ...makeEp(1, 6, 'Affaire Katell Berrehouc', '2021-03-06'),
+      secondaryTitle: 'Katell Berrehouc affair',
+    },
+  ];
+
+  // Default config (72% threshold, +20% date, +15% numbering): 0.48 + 0.20 + 0.15 = 0.83 -> match
+  const matchedDefault = alignEpisodesAcrossSources({
+    sources: ['tmdb', 'tvdb'],
+    episodesBySource: { tmdb, tvdb },
+    loadedSources: ['tmdb', 'tvdb'],
+    syncMode: 'name',
+    query: '',
+    season: 'all',
+  });
+  assert.equal(matchedDefault.allRowsCount, 1);
+  assert.equal(matchedDefault.filteredRows[0].cells.tvdb?.title, 'Affaire Katell Berrehouc');
+
+  // Strict threshold (90%): 0.83 < 0.90 -> no match
+  const strictResult = alignEpisodesAcrossSources({
+    sources: ['tmdb', 'tvdb'],
+    episodesBySource: { tmdb, tvdb },
+    loadedSources: ['tmdb', 'tvdb'],
+    syncMode: 'name',
+    query: '',
+    season: 'all',
+    nameSyncConfig: { threshold: 0.9, sameDateBonus: 0.2, sameNumberBonus: 0.15 },
+  });
+  assert.equal(strictResult.allRowsCount, 2);
+
+  // Zero bonuses with default 72% threshold: 0.48 < 0.72 -> no match
+  const noBonusResult = alignEpisodesAcrossSources({
+    sources: ['tmdb', 'tvdb'],
+    episodesBySource: { tmdb, tvdb },
+    loadedSources: ['tmdb', 'tvdb'],
+    syncMode: 'name',
+    query: '',
+    season: 'all',
+    nameSyncConfig: { threshold: 0.72, sameDateBonus: 0, sameNumberBonus: 0 },
+  });
+  assert.equal(noBonusResult.allRowsCount, 2);
+});
+
+

@@ -4,6 +4,12 @@ export type TvdbSeasonType = 'default' | 'official' | 'dvd' | 'absolute';
 export type EpisodeSyncMode = 'numbering' | 'name' | 'date';
 export type TitleLanguage = string;
 
+export interface NameSyncConfig {
+  threshold: number;
+  sameDateBonus: number;
+  sameNumberBonus: number;
+}
+
 export interface ServerSourcesStatus {
   tvdbConfiguredOnServer: boolean;
   omdbConfiguredOnServer: boolean;
