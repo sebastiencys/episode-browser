@@ -37,12 +37,20 @@ export function extractWordBoundaryQuery(raw: string): string {
   return raw.slice(0, lastSpaceIdx).trim().replace(/\s+/g, ' ');
 }
 
-function normalizeMatchText(raw: string): string {
+export function normalizeTmdbSearchQuery(raw: string): string {
   return raw
+    .replace(/[’‘]/g, "'")
+    .replace(/œ/g, 'oe')
+    .replace(/Œ/g, 'OE')
+    .replace(/æ/g, 'ae')
+    .replace(/Æ/g, 'AE')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .trim();
+    .normalize('NFC');
+}
+
+function normalizeMatchText(raw: string): string {
+  return normalizeTmdbSearchQuery(raw).toLowerCase().trim();
 }
 
 export function filterHistorySuggestions(
@@ -84,26 +92,39 @@ export function filterHistorySuggestions(
  * current input query without making extra API calls. Prefix matches come first, then
  * substring matches, preserving TMDB's native relevance order within each group.
  */
-export function filterAndRankTmdbSuggestions<T extends { name?: string }>(
+export function filterAndRankTmdbSuggestions<
+  T extends { name?: string; original_name?: string }
+>(
   items: T[],
   rawQuery: string,
-  limit = 6
+  limit = 6,
+  includeUnmatchedFallback = false
 ): T[] {
   const normQuery = normalizeMatchText(rawQuery.replace(/\s+/g, ' '));
   if (!normQuery) return items.slice(0, limit);
 
   const prefixMatches: T[] = [];
   const containsMatches: T[] = [];
+  const otherMatches: T[] = [];
 
   for (const item of items) {
     const normName = normalizeMatchText(item.name || '');
-    if (!normName || !normName.includes(normQuery)) continue;
-    if (normName.startsWith(normQuery)) {
+    const normOriginal = normalizeMatchText(item.original_name || '');
+    const hasPrefix =
+      (normName && normName.startsWith(normQuery)) ||
+      (normOriginal && normOriginal.startsWith(normQuery));
+    const hasSubstring =
+      (normName && normName.includes(normQuery)) ||
+      (normOriginal && normOriginal.includes(normQuery));
+
+    if (hasPrefix) {
       prefixMatches.push(item);
-    } else {
+    } else if (hasSubstring) {
       containsMatches.push(item);
+    } else if (includeUnmatchedFallback) {
+      otherMatches.push(item);
     }
   }
 
-  return [...prefixMatches, ...containsMatches].slice(0, limit);
+  return [...prefixMatches, ...containsMatches, ...otherMatches].slice(0, limit);
 }

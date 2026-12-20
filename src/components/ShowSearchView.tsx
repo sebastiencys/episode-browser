@@ -14,11 +14,20 @@ import { POSTER_THUMB, searchTmdbShows, tmdbMovieUrl, tmdbShowUrl } from '../ser
 import type { RecentShowEntry, TmdbMovieSummary, TmdbShowSummary } from '../types/tmdb';
 import { normalizeGenres } from '../utils/episodeSearch';
 import {
-  extractWordBoundaryQuery,
   filterAndRankTmdbSuggestions,
   filterHistorySuggestions,
+  normalizeTmdbSearchQuery,
   parseTmdbInput,
 } from '../utils/tmdbInputParser';
+
+const AUTOCOMPLETE_INTERVAL_MS = 2000;
+const AUTOCOMPLETE_INITIAL_DELAY_MS = 250;
+
+function getCompletedWordPrefix(trimmedQuery: string): string {
+  const lastSpaceIdx = trimmedQuery.lastIndexOf(' ');
+  if (lastSpaceIdx <= 0) return '';
+  return trimmedQuery.slice(0, lastSpaceIdx).trim();
+}
 
 interface ShowSearchViewProps {
   query: string;
@@ -95,70 +104,205 @@ export function ShowSearchView({
   const [liveSuggestions, setLiveSuggestions] = useState<TmdbShowSummary[]>([]);
   const [isLoadingSuggestions, setIsLoadingSuggestions] = useState(false);
   const [lastFetchedPrefix, setLastFetchedPrefix] = useState('');
+  const [hasFetchedForQuery, setHasFetchedForQuery] = useState(false);
+  const [suggestionError, setSuggestionError] = useState('');
 
   const suggestionCacheRef = useRef<Map<string, TmdbShowSummary[]>>(new Map());
   const requestSeqRef = useRef(0);
+  const lastFetchAtRef = useRef(0);
+  const lastFetchedPrefixRef = useRef('');
+  const liveSuggestionsRef = useRef<TmdbShowSummary[]>([]);
 
   const parsedTmdb = useMemo(() => parseTmdbInput(query), [query]);
-  const wordBoundaryQuery = useMemo(() => extractWordBoundaryQuery(query), [query]);
+  const trimmedQuery = useMemo(() => query.trim().replace(/\s+/g, ' '), [query]);
 
   const historyMatches = useMemo(() => {
     if (parsedTmdb) return { shows: [], searches: [] };
     return filterHistorySuggestions(query, recentShows, recentSearches);
   }, [parsedTmdb, query, recentSearches, recentShows]);
 
-  // Fetch TMDB suggestions whenever the user finishes a word with a space
+  // Filter cached TMDB suggestions locally against the full current query and deduplicate against history.
+  // When TMDB already responded for this exact query, keep unmatched native hits (e.g. alt/original titles).
+  const dedupedLiveSuggestions = useMemo(() => {
+    if (parsedTmdb || !trimmedQuery) return [];
+    const seenIds = new Set(historyMatches.shows.map(s => s.id));
+    const withoutHistory = liveSuggestions.filter(show => !seenIds.has(show.id));
+    const isExactFetch =
+      normalizeTmdbSearchQuery(lastFetchedPrefix.trim()).toLowerCase() ===
+      normalizeTmdbSearchQuery(trimmedQuery).toLowerCase();
+    return filterAndRankTmdbSuggestions(withoutHistory, query, 6, isExactFetch);
+  }, [historyMatches.shows, lastFetchedPrefix, liveSuggestions, parsedTmdb, query, trimmedQuery]);
+
+  // Query TMDB with the full current text at most every 2 seconds when the input changes
+  // (works even before typing a space, while local filtering keeps results snappy in between).
+  // If an incomplete multi-word query returns 0 hits, keep valid earlier prefix matches or
+  // fall back to the completed word prefix so truncated words (e.g. "sur écou") still resolve.
   useEffect(() => {
-    if (!apiKey || parsedTmdb || !wordBoundaryQuery) {
+    if (!trimmedQuery) {
+      requestSeqRef.current += 1;
+      liveSuggestionsRef.current = [];
+      lastFetchedPrefixRef.current = '';
       setLiveSuggestions([]);
       setLastFetchedPrefix('');
+      setHasFetchedForQuery(false);
+      setSuggestionError('');
       setIsLoadingSuggestions(false);
       return;
     }
 
-    const cacheKey = `${primaryLanguage}::${wordBoundaryQuery.toLowerCase()}`;
+    if (!apiKey || parsedTmdb || trimmedQuery.length < 2) {
+      setHasFetchedForQuery(false);
+      setSuggestionError('');
+      setIsLoadingSuggestions(false);
+      return;
+    }
+
+    const lowerQuery = normalizeTmdbSearchQuery(trimmedQuery).toLowerCase();
+    if (lowerQuery === normalizeTmdbSearchQuery(lastFetchedPrefixRef.current).toLowerCase()) {
+      setHasFetchedForQuery(true);
+      setSuggestionError('');
+      return;
+    }
+
+    const cacheKey = `${primaryLanguage}::${lowerQuery}`;
     const cached = suggestionCacheRef.current.get(cacheKey);
     if (cached) {
-      setLiveSuggestions(cached);
-      setLastFetchedPrefix(wordBoundaryQuery);
+      if (cached.length > 0) {
+        liveSuggestionsRef.current = cached;
+        lastFetchedPrefixRef.current = trimmedQuery;
+        setLiveSuggestions(cached);
+        setLastFetchedPrefix(trimmedQuery);
+        setHasFetchedForQuery(true);
+        setSuggestionError('');
+        setIsLoadingSuggestions(false);
+        return;
+      }
+
+      const prevPrefix = lastFetchedPrefixRef.current;
+      const keepPrev =
+        Boolean(prevPrefix) &&
+        lowerQuery.startsWith(normalizeTmdbSearchQuery(prevPrefix).toLowerCase()) &&
+        filterAndRankTmdbSuggestions(liveSuggestionsRef.current, trimmedQuery, 6).length > 0;
+      if (keepPrev) {
+        setHasFetchedForQuery(true);
+        setSuggestionError('');
+        setIsLoadingSuggestions(false);
+        return;
+      }
+
+      const wordPrefix = getCompletedWordPrefix(trimmedQuery);
+      if (wordPrefix) {
+        const prefixCached = suggestionCacheRef.current.get(
+          `${primaryLanguage}::${normalizeTmdbSearchQuery(wordPrefix).toLowerCase()}`
+        );
+        if (
+          prefixCached &&
+          filterAndRankTmdbSuggestions(prefixCached, trimmedQuery, 6).length > 0
+        ) {
+          liveSuggestionsRef.current = prefixCached;
+          lastFetchedPrefixRef.current = wordPrefix;
+          setLiveSuggestions(prefixCached);
+          setLastFetchedPrefix(wordPrefix);
+          setHasFetchedForQuery(true);
+          setSuggestionError('');
+          setIsLoadingSuggestions(false);
+          return;
+        }
+      }
+
+      liveSuggestionsRef.current = [];
+      lastFetchedPrefixRef.current = trimmedQuery;
+      setLiveSuggestions([]);
+      setLastFetchedPrefix(trimmedQuery);
+      setHasFetchedForQuery(true);
+      setSuggestionError('');
       setIsLoadingSuggestions(false);
       return;
     }
 
-    const seq = ++requestSeqRef.current;
-    setIsLoadingSuggestions(true);
+    setHasFetchedForQuery(false);
+    setSuggestionError('');
+
+    const elapsed = Date.now() - lastFetchAtRef.current;
+    const delay =
+      elapsed >= AUTOCOMPLETE_INTERVAL_MS
+        ? AUTOCOMPLETE_INITIAL_DELAY_MS
+        : AUTOCOMPLETE_INTERVAL_MS - elapsed;
+
     const timer = window.setTimeout(() => {
-      searchTmdbShows(wordBoundaryQuery, apiKey, primaryLanguage)
-        .then(items => {
+      const seq = ++requestSeqRef.current;
+      lastFetchAtRef.current = Date.now();
+      setIsLoadingSuggestions(true);
+
+      const applyResults = (items: TmdbShowSummary[], sourceQuery: string) => {
+        liveSuggestionsRef.current = items;
+        lastFetchedPrefixRef.current = sourceQuery;
+        setLiveSuggestions(items);
+        setLastFetchedPrefix(sourceQuery);
+        setHasFetchedForQuery(true);
+        setSuggestionError('');
+      };
+
+      const run = async () => {
+        const items = await searchTmdbShows(trimmedQuery, apiKey, primaryLanguage);
+        if (requestSeqRef.current !== seq) return;
+        suggestionCacheRef.current.set(cacheKey, items);
+
+        if (items.length > 0) {
+          applyResults(items, trimmedQuery);
+          return;
+        }
+
+        const prevPrefix = lastFetchedPrefixRef.current;
+        const canKeepPrev =
+          Boolean(prevPrefix) &&
+          lowerQuery.startsWith(normalizeTmdbSearchQuery(prevPrefix).toLowerCase()) &&
+          filterAndRankTmdbSuggestions(liveSuggestionsRef.current, trimmedQuery, 6).length > 0;
+        if (canKeepPrev) {
+          setHasFetchedForQuery(true);
+          setSuggestionError('');
+          return;
+        }
+
+        const wordPrefix = getCompletedWordPrefix(trimmedQuery);
+        if (wordPrefix && wordPrefix.length >= 2) {
+          const prefixCacheKey = `${primaryLanguage}::${normalizeTmdbSearchQuery(wordPrefix).toLowerCase()}`;
+          let prefixItems = suggestionCacheRef.current.get(prefixCacheKey);
+          if (!prefixItems) {
+            prefixItems = await searchTmdbShows(wordPrefix, apiKey, primaryLanguage);
+            if (requestSeqRef.current !== seq) return;
+            suggestionCacheRef.current.set(prefixCacheKey, prefixItems);
+          }
+          if (filterAndRankTmdbSuggestions(prefixItems, trimmedQuery, 6).length > 0) {
+            applyResults(prefixItems, wordPrefix);
+            return;
+          }
+        }
+
+        applyResults([], trimmedQuery);
+      };
+
+      run()
+        .catch(err => {
           if (requestSeqRef.current !== seq) return;
-          suggestionCacheRef.current.set(cacheKey, items);
-          setLiveSuggestions(items);
-          setLastFetchedPrefix(wordBoundaryQuery);
-        })
-        .catch(() => {
-          if (requestSeqRef.current !== seq) return;
-          setLiveSuggestions([]);
-          setLastFetchedPrefix(wordBoundaryQuery);
+          const message =
+            err instanceof Error && err.message.trim()
+              ? err.message
+              : 'Impossible de joindre TMDB pour les suggestions.';
+          setSuggestionError(message);
+          setHasFetchedForQuery(true);
         })
         .finally(() => {
           if (requestSeqRef.current === seq) {
             setIsLoadingSuggestions(false);
           }
         });
-    }, 150);
+    }, delay);
 
     return () => {
       window.clearTimeout(timer);
     };
-  }, [apiKey, parsedTmdb, primaryLanguage, wordBoundaryQuery]);
-
-  // Filter cached TMDB suggestions locally against the full current query and deduplicate against history
-  const dedupedLiveSuggestions = useMemo(() => {
-    if (parsedTmdb || !wordBoundaryQuery) return [];
-    const seenIds = new Set(historyMatches.shows.map(s => s.id));
-    const withoutHistory = liveSuggestions.filter(show => !seenIds.has(show.id));
-    return filterAndRankTmdbSuggestions(withoutHistory, query, 6);
-  }, [historyMatches.shows, liveSuggestions, parsedTmdb, query, wordBoundaryQuery]);
+  }, [apiKey, parsedTmdb, primaryLanguage, trimmedQuery]);
 
   const flatItems = useMemo<AutocompleteItem[]>(() => {
     const items: AutocompleteItem[] = [];
@@ -179,10 +323,19 @@ export function ShowSearchView({
     setHighlightedIndex(-1);
   }, [flatItems.length, query]);
 
+  const showEmptyOrErrorState =
+    Boolean(apiKey) &&
+    !isLoadingSuggestions &&
+    hasFetchedForQuery &&
+    trimmedQuery.length >= 2 &&
+    flatItems.length === 0;
+
   const showDropdown =
     isFocused &&
     !parsedTmdb &&
-    (flatItems.length > 0 || (isLoadingSuggestions && wordBoundaryQuery.length > 0));
+    (flatItems.length > 0 ||
+      (isLoadingSuggestions && trimmedQuery.length > 0) ||
+      showEmptyOrErrorState);
 
   const activateItem = (item: AutocompleteItem) => {
     setIsFocused(false);
@@ -279,9 +432,14 @@ export function ShowSearchView({
                   type="button"
                   onMouseDown={e => e.preventDefault()}
                   onClick={() => {
+                    requestSeqRef.current += 1;
+                    liveSuggestionsRef.current = [];
+                    lastFetchedPrefixRef.current = '';
                     onQueryChange('');
                     setLiveSuggestions([]);
                     setLastFetchedPrefix('');
+                    setHasFetchedForQuery(false);
+                    setSuggestionError('');
                     setHighlightedIndex(-1);
                   }}
                   aria-label="Effacer la recherche"
@@ -383,13 +541,13 @@ export function ShowSearchView({
                   </div>
                 )}
 
-                {wordBoundaryQuery && (isLoadingSuggestions || dedupedLiveSuggestions.length > 0) && (
+                {trimmedQuery && (isLoadingSuggestions || dedupedLiveSuggestions.length > 0) && (
                   <div className="py-1.5">
                     <div className="px-3 py-1 flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wider text-[#8e90a6]">
                       <span className="inline-flex items-center gap-1.5">
                         <Search className="w-3 h-3 text-[#90cea1]" aria-hidden="true" />
                         <span>
-                          Suggestions TMDB ({lastFetchedPrefix || wordBoundaryQuery})
+                          Suggestions TMDB ({lastFetchedPrefix || trimmedQuery})
                         </span>
                       </span>
                       {isLoadingSuggestions && (
@@ -437,6 +595,17 @@ export function ShowSearchView({
                         </button>
                       );
                     })}
+                  </div>
+                )}
+
+                {showEmptyOrErrorState && (
+                  <div
+                    className={`px-3 py-2.5 text-xs ${
+                      suggestionError ? 'text-amber-300' : 'text-[#8e90a6]'
+                    }`}
+                  >
+                    {suggestionError ||
+                      `Aucune série trouvée sur TMDB pour « ${trimmedQuery} ».`}
                   </div>
                 )}
               </div>

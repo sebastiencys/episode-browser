@@ -1,13 +1,19 @@
-import { useState } from 'react';
-import { ArrowLeft, ExternalLink, Film, Globe } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { ArrowLeft, Check, ExternalLink, Film, Globe, Pencil, RotateCcw, X } from 'lucide-react';
 import { POSTER_THUMB, buildShowExternalLinks } from '../services/tmdbApi';
 import type {
   EpisodeSource,
   TitleLanguage,
+  TmdbExternalIds,
   TmdbShowDetails,
   TvdbSeasonType,
 } from '../types/tmdb';
 import { normalizeGenres } from '../utils/episodeSearch';
+import {
+  type ManualExternalIdOverride,
+  parseManualImdbId,
+  parseManualTvdbId,
+} from '../utils/externalIdOverrides';
 import { translateShowStatus } from '../utils/finaleDetector';
 import {
   DEFAULT_PRIMARY_LANGUAGE,
@@ -16,6 +22,9 @@ import {
 
 interface ShowHeaderCardProps {
   show: TmdbShowDetails;
+  tmdbExternalIds?: TmdbExternalIds | null;
+  manualOverride?: ManualExternalIdOverride | null;
+  onSaveManualExternalIds: (override: ManualExternalIdOverride | null) => void;
   totalEpisodes: number;
   selectedSources: EpisodeSource[];
   sourceLanguages: Partial<Record<EpisodeSource, TitleLanguage>>;
@@ -33,6 +42,9 @@ const TVDB_ORDER_LABELS: Record<TvdbSeasonType, string> = {
 
 export function ShowHeaderCard({
   show,
+  tmdbExternalIds,
+  manualOverride,
+  onSaveManualExternalIds,
   totalEpisodes,
   selectedSources,
   sourceLanguages,
@@ -41,6 +53,74 @@ export function ShowHeaderCard({
   onBack,
 }: ShowHeaderCardProps) {
   const [posterFailed, setPosterFailed] = useState(false);
+  const [isEditingIds, setIsEditingIds] = useState(false);
+  const [tvdbInput, setTvdbInput] = useState('');
+  const [imdbInput, setImdbInput] = useState('');
+  const [idsError, setIdsError] = useState('');
+
+  const hasManualOverride = Boolean(
+    manualOverride?.tvdb_id !== undefined || manualOverride?.imdb_id !== undefined
+  );
+
+  useEffect(() => {
+    setIsEditingIds(false);
+    setIdsError('');
+    setTvdbInput('');
+    setImdbInput('');
+  }, [show.id]);
+
+  const openIdsEditor = () => {
+    if (isEditingIds) {
+      setIsEditingIds(false);
+      setIdsError('');
+      return;
+    }
+    setTvdbInput(
+      manualOverride?.tvdb_id !== undefined
+        ? String(manualOverride.tvdb_id)
+        : tmdbExternalIds?.tvdb_id
+          ? String(tmdbExternalIds.tvdb_id)
+          : ''
+    );
+    setImdbInput(
+      manualOverride?.imdb_id !== undefined
+        ? manualOverride.imdb_id
+        : tmdbExternalIds?.imdb_id || ''
+    );
+    setIdsError('');
+    setIsEditingIds(true);
+  };
+
+  const handleSubmitIds = (e: FormEvent) => {
+    e.preventDefault();
+    const parsedTvdb = parseManualTvdbId(tvdbInput);
+    if (parsedTvdb.error) {
+      setIdsError(parsedTvdb.error);
+      return;
+    }
+    const parsedImdb = parseManualImdbId(imdbInput);
+    if (parsedImdb.error) {
+      setIdsError(parsedImdb.error);
+      return;
+    }
+
+    const next: ManualExternalIdOverride = {};
+    if (parsedTvdb.value !== undefined && parsedTvdb.value !== tmdbExternalIds?.tvdb_id) {
+      next.tvdb_id = parsedTvdb.value;
+    }
+    if (
+      parsedImdb.value !== undefined &&
+      parsedImdb.value !== (tmdbExternalIds?.imdb_id || '').toLowerCase()
+    ) {
+      next.imdb_id = parsedImdb.value;
+    }
+
+    setIdsError('');
+    setIsEditingIds(false);
+    onSaveManualExternalIds(
+      next.tvdb_id !== undefined || next.imdb_id !== undefined ? next : null
+    );
+  };
 
   const title = show.name || 'Série';
   const genres = normalizeGenres(show);
@@ -151,28 +231,147 @@ export function ShowHeaderCard({
             </p>
           )}
 
-          {externalLinks.length > 0 && (
-            <nav
-              aria-label={`Liens externes pour ${title}`}
-              className="mt-3 flex flex-wrap items-center gap-1.5"
-            >
-              {externalLinks.map(link => (
+          <nav
+            aria-label={`Liens externes pour ${title}`}
+            className="mt-3 flex flex-wrap items-center gap-1.5"
+          >
+            {externalLinks.map(link => {
+              const isOverridden =
+                (link.id === 'tvdb' && manualOverride?.tvdb_id !== undefined) ||
+                (link.id === 'imdb' && manualOverride?.imdb_id !== undefined);
+              return (
                 <a
                   key={link.id}
                   href={link.url}
                   target="_blank"
                   rel="noopener noreferrer"
                   aria-label={link.ariaLabel}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-[#272732] bg-[#18181f] hover:border-[#01b4e4]/45 hover:bg-[#1b222c] px-2.5 py-1 text-xs font-medium text-[#a9abc0] hover:text-[#66d9f7] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#01b4e4]/70 transition-colors whitespace-nowrap"
+                  title={isOverridden ? 'ID défini manuellement' : undefined}
+                  className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#01b4e4]/70 transition-colors whitespace-nowrap ${
+                    isOverridden
+                      ? 'border-[#01b4e4]/45 bg-[#16202a] text-[#9be4f8] hover:border-[#01b4e4] hover:text-[#cceefa]'
+                      : 'border-[#272732] bg-[#18181f] text-[#a9abc0] hover:border-[#01b4e4]/45 hover:bg-[#1b222c] hover:text-[#66d9f7]'
+                  }`}
                 >
                   {link.id === 'homepage' && (
                     <Globe className="w-3.5 h-3.5 text-[#90cea1]" aria-hidden="true" />
                   )}
                   <span>{link.label}</span>
+                  {isOverridden && (
+                    <span className="text-[10px] text-[#5cd4f4] opacity-90">(manuel)</span>
+                  )}
                   <ExternalLink className="w-3 h-3 opacity-75" aria-hidden="true" />
                 </a>
-              ))}
-            </nav>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={openIdsEditor}
+              aria-expanded={isEditingIds}
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                isEditingIds || hasManualOverride
+                  ? 'border-[#01b4e4]/50 bg-[#18222c] text-[#66d9f7]'
+                  : 'border-[#272732] bg-[#18181f] text-[#8e90a6] hover:text-[#e6e7ef] hover:border-[#3a3a4a]'
+              }`}
+            >
+              <Pencil className="w-3 h-3 shrink-0" aria-hidden="true" />
+              <span>IDs externes</span>
+            </button>
+          </nav>
+
+          {isEditingIds && (
+            <form
+              onSubmit={handleSubmitIds}
+              className="mt-3 p-3 rounded-lg bg-[#0d0d10] border border-[#2c2c38] space-y-2.5 max-w-2xl"
+              aria-label="Modifier manuellement les IDs TVDB et IMDb"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-medium text-[#a9abc0]">
+                    ID TVDB{' '}
+                    <span className="text-[#6f7187] font-normal">
+                      (TMDB : {tmdbExternalIds?.tvdb_id ?? 'absent'})
+                    </span>
+                  </span>
+                  <input
+                    type="text"
+                    value={tvdbInput}
+                    onChange={e => {
+                      setTvdbInput(e.target.value);
+                      if (idsError) setIdsError('');
+                    }}
+                    placeholder="ex : 449030"
+                    className="w-full bg-[#141418] border border-[#2c2c38] rounded-md px-2.5 py-1.5 text-xs text-[#e6e7ef] placeholder:text-[#5c5e74] focus:border-[#90cea1] focus:outline-none tabular-nums"
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-medium text-[#a9abc0]">
+                    ID IMDb{' '}
+                    <span className="text-[#6f7187] font-normal">
+                      (TMDB : {tmdbExternalIds?.imdb_id ?? 'absent'})
+                    </span>
+                  </span>
+                  <input
+                    type="text"
+                    value={imdbInput}
+                    onChange={e => {
+                      setImdbInput(e.target.value);
+                      if (idsError) setIdsError('');
+                    }}
+                    placeholder="ex : tt1234567 ou lien IMDb"
+                    className="w-full bg-[#141418] border border-[#2c2c38] rounded-md px-2.5 py-1.5 text-xs text-[#e6e7ef] placeholder:text-[#5c5e74] focus:border-amber-400 focus:outline-none"
+                  />
+                </label>
+              </div>
+
+              {idsError && (
+                <p className="text-xs text-amber-300" role="alert">
+                  {idsError}
+                </p>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[11px] text-[#6f7187]">
+                  Mémorisés localement dans votre navigateur pour cette série.
+                </p>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {hasManualOverride && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIdsError('');
+                        setIsEditingIds(false);
+                        onSaveManualExternalIds(null);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[#2c2c38] bg-[#18181f] hover:bg-[#23232e] text-[11px] font-medium text-[#a9abc0] hover:text-[#e6e7ef] transition-colors cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                      <span>Réinitialiser</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsEditingIds(false);
+                      setIdsError('');
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[#2c2c38] bg-[#18181f] hover:bg-[#23232e] text-[11px] font-medium text-[#a9abc0] hover:text-[#e6e7ef] transition-colors cursor-pointer"
+                  >
+                    <X className="w-3 h-3" aria-hidden="true" />
+                    <span>Annuler</span>
+                  </button>
+                  <button
+                    type="submit"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#01b4e4] hover:bg-[#19c2f0] text-[11px] font-semibold text-[#05080b] transition-colors cursor-pointer"
+                  >
+                    <Check className="w-3 h-3" aria-hidden="true" />
+                    <span>Enregistrer</span>
+                  </button>
+                </div>
+              </div>
+            </form>
           )}
         </div>
       </div>

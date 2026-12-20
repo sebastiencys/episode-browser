@@ -43,6 +43,12 @@ import {
   getBaseLanguageCode,
   normalizeLocaleCode,
 } from './utils/localeLanguages';
+import {
+  type ManualExternalIdOverride,
+  type ManualExternalIdsMap,
+  mergeExternalIds,
+  sanitizeManualExternalIdsMap,
+} from './utils/externalIdOverrides';
 import { parseTmdbInput } from './utils/tmdbInputParser';
 
 const STORAGE_KEY = 'tmdb_api_key';
@@ -60,6 +66,7 @@ const PINNED_SHOWS_KEY = 'tmdb_pinned_shows';
 const NAME_SYNC_CONFIG_KEY = 'tmdb_name_sync_config';
 const DEFAULT_SOURCES_KEY = 'tmdb_default_sources';
 const DEFAULT_SYNC_MODE_KEY = 'tmdb_default_sync_mode';
+const MANUAL_EXTERNAL_IDS_KEY = 'tmdb_manual_external_ids';
 
 const VALID_SOURCES: EpisodeSource[] = ['tmdb', 'tvdb', 'imdb'];
 const VALID_SYNC_MODES: EpisodeSyncMode[] = ['numbering', 'name', 'date'];
@@ -225,6 +232,13 @@ export default function App() {
     val => sanitizeDefaultSyncMode(val)
   );
 
+  const [manualExternalIds, setManualExternalIds] = useLocalStorageState<ManualExternalIdsMap>(
+    MANUAL_EXTERNAL_IDS_KEY,
+    {},
+    raw => sanitizeManualExternalIdsMap(JSON.parse(raw)),
+    val => JSON.stringify(sanitizeManualExternalIdsMap(val))
+  );
+
   const [serverSourcesStatus, setServerSourcesStatus] = useState<ServerSourcesStatus>({
     tvdbConfiguredOnServer: false,
     omdbConfiguredOnServer: false,
@@ -324,9 +338,13 @@ export default function App() {
         language: ep.language || resolvedLang,
       }));
       const classified = classifyEpisodesWithFinales(episodesWithLang, showWithLang);
+      const mergedExternalIds = mergeExternalIds(
+        showWithLang.external_ids,
+        manualExternalIds[String(showWithLang.id)]
+      );
       addRecentShow(showWithLang);
       activeShowIdRef.current = showWithLang.id;
-      pendingAutoLoadRef.current = showWithLang;
+      pendingAutoLoadRef.current = { ...showWithLang, external_ids: mergedExternalIds };
       setActiveShow(showWithLang);
       setTmdbEpisodes(classified);
       setSourceCache({});
@@ -344,7 +362,7 @@ export default function App() {
       setHasSearched(false);
       setErrorMsg('');
     },
-    [addRecentShow, defaultSources, defaultSyncMode, primaryLanguage]
+    [addRecentShow, defaultSources, defaultSyncMode, manualExternalIds, primaryLanguage]
   );
 
   const handleLoadShowById = useCallback(
@@ -466,6 +484,21 @@ export default function App() {
     setErrorMsg('');
   }, [defaultSources, defaultSyncMode]);
 
+  const activeManualOverride = useMemo(
+    () => (activeShow ? manualExternalIds[String(activeShow.id)] || null : null),
+    [activeShow, manualExternalIds]
+  );
+
+  const effectiveExternalIds = useMemo(
+    () => (activeShow ? mergeExternalIds(activeShow.external_ids, activeManualOverride) : null),
+    [activeManualOverride, activeShow]
+  );
+
+  const effectiveActiveShow = useMemo(
+    () => (activeShow ? { ...activeShow, external_ids: effectiveExternalIds } : null),
+    [activeShow, effectiveExternalIds]
+  );
+
   const loadExternalSource = useCallback(
     async (
       source: EpisodeSource,
@@ -478,7 +511,7 @@ export default function App() {
         overrideKeys?: { tvdbApiKey?: string; tvdbPin?: string; omdbApiKey?: string };
       }
     ) => {
-      const targetShow = options?.showOverride ?? activeShow;
+      const targetShow = options?.showOverride ?? effectiveActiveShow;
       if (!targetShow || source === 'tmdb') return;
       const showId = targetShow.id;
       const effectivePrimaryLang = options?.primaryLang ?? primaryLanguage;
@@ -565,13 +598,84 @@ export default function App() {
       }
     },
     [
-      activeShow,
+      effectiveActiveShow,
       omdbApiKey,
       primaryLanguage,
       secondaryLanguage,
       sourceCache,
       tvdbApiKey,
       tvdbPin,
+    ]
+  );
+
+  const handleSaveManualExternalIds = useCallback(
+    (override: ManualExternalIdOverride | null) => {
+      if (!activeShow) return;
+      const showKey = String(activeShow.id);
+      const prevIds = mergeExternalIds(activeShow.external_ids, manualExternalIds[showKey]);
+      const nextIds = mergeExternalIds(activeShow.external_ids, override);
+      const nextShow: TmdbShowDetails = { ...activeShow, external_ids: nextIds };
+
+      setManualExternalIds(prev => {
+        const updated = { ...prev };
+        if (override && (override.tvdb_id !== undefined || override.imdb_id !== undefined)) {
+          updated[showKey] = override;
+        } else {
+          delete updated[showKey];
+        }
+        return updated;
+      });
+
+      const tvdbChanged = (prevIds?.tvdb_id ?? null) !== (nextIds?.tvdb_id ?? null);
+      const imdbChanged =
+        (prevIds?.imdb_id || '').toLowerCase() !== (nextIds?.imdb_id || '').toLowerCase();
+
+      if (tvdbChanged || imdbChanged) {
+        const stripMatching = <T,>(rec: Record<string, T>) => {
+          const nextRec = { ...rec };
+          for (const key of Object.keys(nextRec)) {
+            if (tvdbChanged && key.startsWith(`${activeShow.id}:tvdb:`)) {
+              delete nextRec[key];
+            }
+            if (imdbChanged && key === `${activeShow.id}:imdb`) {
+              delete nextRec[key];
+            }
+          }
+          return nextRec;
+        };
+        setSourceCache(stripMatching);
+        setSourceLanguageCache(stripMatching);
+        setSourceSecondaryLanguageCache(stripMatching);
+        setSourceErrors(prev => ({
+          ...prev,
+          ...(tvdbChanged ? { tvdb: '' } : {}),
+          ...(imdbChanged ? { imdb: '' } : {}),
+        }));
+      }
+
+      if (tvdbChanged && selectedSources.includes('tvdb')) {
+        if (nextIds?.tvdb_id) {
+          void loadExternalSource('tvdb', tvdbSeasonType, { force: true, showOverride: nextShow });
+        } else if (selectedSources.length > 1) {
+          setSelectedSources(prev => prev.filter(s => s !== 'tvdb'));
+        }
+      }
+
+      if (imdbChanged && selectedSources.includes('imdb')) {
+        if (nextIds?.imdb_id) {
+          void loadExternalSource('imdb', tvdbSeasonType, { force: true, showOverride: nextShow });
+        } else if (selectedSources.length > 1) {
+          setSelectedSources(prev => prev.filter(s => s !== 'imdb'));
+        }
+      }
+    },
+    [
+      activeShow,
+      loadExternalSource,
+      manualExternalIds,
+      selectedSources,
+      setManualExternalIds,
+      tvdbSeasonType,
     ]
   );
 
@@ -1087,9 +1191,16 @@ export default function App() {
             <ShowHeaderCard
               show={
                 hasSecondaryLanguage
-                  ? { ...activeShow, language: effectiveTmdbLanguage }
-                  : { ...activeShow, language: effectiveTmdbLanguage, secondaryName: undefined }
+                  ? { ...(effectiveActiveShow || activeShow), language: effectiveTmdbLanguage }
+                  : {
+                      ...(effectiveActiveShow || activeShow),
+                      language: effectiveTmdbLanguage,
+                      secondaryName: undefined,
+                    }
               }
+              tmdbExternalIds={activeShow.external_ids}
+              manualOverride={activeManualOverride}
+              onSaveManualExternalIds={handleSaveManualExternalIds}
               totalEpisodes={headerEpisodeCount}
               selectedSources={selectedSources}
               sourceLanguages={sourceLanguages}
@@ -1121,8 +1232,8 @@ export default function App() {
               sourceSecondaryLanguages={sourceSecondaryLanguages}
               syncMode={syncMode}
               onSyncModeChange={setSyncMode}
-              hasTvdbId={Boolean(activeShow.external_ids?.tvdb_id)}
-              hasImdbId={Boolean(activeShow.external_ids?.imdb_id)}
+              hasTvdbId={Boolean(effectiveExternalIds?.tvdb_id)}
+              hasImdbId={Boolean(effectiveExternalIds?.imdb_id)}
               tvdbSeasonType={tvdbSeasonType}
               onTvdbSeasonTypeChange={nextOrder => {
                 setTvdbSeasonType(nextOrder);
@@ -1136,8 +1247,8 @@ export default function App() {
               <EpisodeList
                 showId={activeShow.id}
                 activeSource={primarySource}
-                tvdbId={activeShow.external_ids?.tvdb_id}
-                imdbId={activeShow.external_ids?.imdb_id}
+                tvdbId={effectiveExternalIds?.tvdb_id}
+                imdbId={effectiveExternalIds?.imdb_id}
                 providerPrimaryLanguage={sourceLanguages[primarySource] || primaryLanguage}
                 groupedBySeason={singleFilterResult.groupedBySeason}
                 query={epQuery}
@@ -1159,8 +1270,8 @@ export default function App() {
               <EpisodeComparisonList
                 showId={activeShow.id}
                 selectedSources={selectedSources}
-                tvdbId={activeShow.external_ids?.tvdb_id}
-                imdbId={activeShow.external_ids?.imdb_id}
+                tvdbId={effectiveExternalIds?.tvdb_id}
+                imdbId={effectiveExternalIds?.imdb_id}
                 tvdbSeasonType={tvdbSeasonType}
                 syncMode={syncMode}
                 groupedBySeason={comparisonResult.groupedBySeason}

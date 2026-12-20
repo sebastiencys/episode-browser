@@ -4,6 +4,7 @@ import {
   extractWordBoundaryQuery,
   filterAndRankTmdbSuggestions,
   filterHistorySuggestions,
+  normalizeTmdbSearchQuery,
   parseTmdbInput,
 } from './tmdbInputParser';
 
@@ -109,4 +110,26 @@ test('filterAndRankTmdbSuggestions filters cached results locally and ranks pref
     filterAndRankTmdbSuggestions(cachedFromSur, 'sur ec').map(s => s.name),
     ['Sur écoute']
   );
+
+  // Exact-query mode matches original_name and keeps TMDB native hits (e.g. alt titles)
+  const exactHits = [
+    { id: 10, name: 'The Wire', original_name: 'The Wire' },
+    { id: 11, name: 'Autre série', original_name: 'Sur écoute: doc' },
+  ];
+  assert.deepEqual(
+    filterAndRankTmdbSuggestions(exactHits, 'sur écou', 6, true).map(s => s.id),
+    [11, 10]
+  );
+  assert.deepEqual(
+    filterAndRankTmdbSuggestions(exactHits, 'sur écou', 6, false).map(s => s.id),
+    [11]
+  );
+});
+
+test('normalizeTmdbSearchQuery strips diacritics, ligatures, and curly apostrophes safely', () => {
+  assert.equal(normalizeTmdbSearchQuery('sur écou'), 'sur ecou');
+  assert.equal(normalizeTmdbSearchQuery('Au bout de l’enquête'), "Au bout de l'enquete");
+  assert.equal(normalizeTmdbSearchQuery('Cœur de Noël'), 'Coeur de Noel');
+  assert.equal(normalizeTmdbSearchQuery('Breaking Bad'), 'Breaking Bad');
+  assert.equal(normalizeTmdbSearchQuery('進撃の巨人'), '進撃の巨人');
 });

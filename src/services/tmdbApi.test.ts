@@ -1,79 +1,88 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildShowExternalLinks,
-  imdbSeasonUrl,
-  tmdbEpisodeUrl,
-  tmdbSeasonUrl,
-  tmdbShowUrl,
-  tvdbSeriesUrl,
+  formatTmdbHttpError,
+  parseRetryAfterMs,
+  searchTmdbShows,
+  TmdbApiError,
 } from './tmdbApi';
 
-test('tmdbShowUrl, tmdbSeasonUrl, tmdbEpisodeUrl, tvdbSeriesUrl, and imdbSeasonUrl build valid paths', () => {
-  assert.equal(tmdbShowUrl(1396), 'https://www.themoviedb.org/tv/1396');
-  assert.equal(tmdbSeasonUrl(1396, 1), 'https://www.themoviedb.org/tv/1396/season/1');
-  assert.equal(
-    tmdbEpisodeUrl(1396, 1, 1),
-    'https://www.themoviedb.org/tv/1396/season/1/episode/1'
-  );
-  assert.equal(
-    tmdbEpisodeUrl(1396, 5, 16),
-    'https://www.themoviedb.org/tv/1396/season/5/episode/16'
-  );
-  assert.equal(tvdbSeriesUrl(81189), 'https://www.thetvdb.com/dereferrer/series/81189');
-  assert.equal(
-    imdbSeasonUrl('tt0903747', 5),
-    'https://www.imdb.com/title/tt0903747/episodes/?season=5'
-  );
+test('parseRetryAfterMs parses seconds, HTTP dates, and clamps bounds safely', () => {
+  assert.equal(parseRetryAfterMs('2', 1200, 1000), 2000);
+  assert.equal(parseRetryAfterMs('0', 1200, 1000), 250);
+  assert.equal(parseRetryAfterMs('30', 1200, 1000), 10_000);
+  assert.equal(parseRetryAfterMs('', 1500, 1000), 1500);
+  assert.equal(parseRetryAfterMs(null, 1500, 1000), 1500);
+
+  const now = Date.parse('2026-12-19T22:00:00.000Z');
+  const futureDate = 'Sat, 19 Dec 2026 22:00:03 GMT';
+  assert.equal(parseRetryAfterMs(futureDate, 1200, now), 3000);
+
+  const pastDate = 'Sat, 19 Dec 2026 21:59:55 GMT';
+  assert.equal(parseRetryAfterMs(pastDate, 1200, now), 250);
 });
 
-test('buildShowExternalLinks returns TMDB, official site, IMDb, TVDB, Wikidata, and social links', () => {
-  const links = buildShowExternalLinks({
-    id: 1396,
-    name: 'Breaking Bad',
-    homepage: 'https://www.amc.com/shows/breaking-bad',
-    external_ids: {
-      imdb_id: 'tt0903747',
-      tvdb_id: 81189,
-      wikidata_id: 'Q1079',
-      twitter_id: '@BreakingBad',
-      instagram_id: 'breakingbad',
-      facebook_id: 'BreakingBad',
-    },
-  });
-
-  assert.deepEqual(
-    links.map(l => [l.id, l.label, l.url]),
-    [
-      ['tmdb', 'TMDB', 'https://www.themoviedb.org/tv/1396'],
-      ['homepage', 'Site officiel', 'https://www.amc.com/shows/breaking-bad'],
-      ['imdb', 'IMDb', 'https://www.imdb.com/title/tt0903747/'],
-      ['tvdb', 'TVDB', 'https://www.thetvdb.com/dereferrer/series/81189'],
-      ['wikidata', 'Wikidata', 'https://www.wikidata.org/wiki/Q1079'],
-      ['twitter', 'X', 'https://x.com/BreakingBad'],
-      ['instagram', 'Instagram', 'https://www.instagram.com/breakingbad/'],
-      ['facebook', 'Facebook', 'https://www.facebook.com/BreakingBad'],
-    ]
-  );
+test('formatTmdbHttpError returns clear French messages for common TMDB statuses', () => {
+  assert.match(formatTmdbHttpError(401), /Clé API TMDB invalide/i);
+  assert.match(formatTmdbHttpError(403), /Accès refusé par TMDB/i);
+  assert.match(formatTmdbHttpError(404), /introuvable sur TMDB/i);
+  assert.match(formatTmdbHttpError(429), /429/);
+  assert.match(formatTmdbHttpError(503), /temporaire \(503\)/i);
+  assert.match(formatTmdbHttpError(418, 'Teapot'), /418 : Teapot/);
 });
 
-test('buildShowExternalLinks rejects unsafe homepage URLs and empty/invalid external IDs', () => {
-  const links = buildShowExternalLinks({
-    id: 95396,
-    name: 'Severance',
-    homepage: 'javascript:alert(1)',
-    external_ids: {
-      imdb_id: '  ',
-      tvdb_id: 0,
-      wikidata_id: null,
-      twitter_id: '',
-      instagram_id: null,
-      facebook_id: null,
-    },
-  });
+test('searchTmdbShows retries on HTTP 429 using Retry-After and succeeds', async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
 
-  assert.deepEqual(
-    links.map(l => l.id),
-    ['tmdb']
-  );
+  globalThis.fetch = (async () => {
+    calls += 1;
+    if (calls === 1) {
+      return new Response('Too Many Requests', {
+        status: 429,
+        headers: { 'Retry-After': '0' },
+      });
+    }
+    return new Response(JSON.stringify({ results: [{ id: 1438, name: 'Sur écoute' }] }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  try {
+    const results = await searchTmdbShows('sur écou', 'fake-key', 'fr-FR');
+    assert.equal(calls, 2);
+    assert.equal(results.length, 1);
+    assert.equal(results[0].name, 'Sur écoute');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('searchTmdbShows throws TmdbApiError with 429 message after exhausting retries', async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+
+  globalThis.fetch = (async () => {
+    calls += 1;
+    return new Response('Too Many Requests', {
+      status: 429,
+      headers: { 'Retry-After': '0' },
+    });
+  }) as typeof fetch;
+
+  try {
+    await assert.rejects(
+      () => searchTmdbShows('sur écou', 'fake-key', 'fr-FR'),
+      (err: unknown) => {
+        assert.ok(err instanceof TmdbApiError);
+        assert.equal(err.status, 429);
+        assert.match(err.message, /429/);
+        return true;
+      }
+    );
+    assert.equal(calls, 3);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

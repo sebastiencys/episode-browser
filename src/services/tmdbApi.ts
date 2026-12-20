@@ -12,6 +12,7 @@ import {
   getBaseLanguageCode,
   normalizeLocaleCode,
 } from '../utils/localeLanguages';
+import { normalizeTmdbSearchQuery } from '../utils/tmdbInputParser';
 
 const BASE = 'https://api.themoviedb.org/3';
 export const TMDB_WEB = 'https://www.themoviedb.org/tv/';
@@ -164,6 +165,76 @@ export function buildShowExternalLinks(
   return links;
 }
 
+const MAX_TMDB_429_RETRIES = 2;
+const DEFAULT_429_RETRY_MS = 1200;
+const MIN_429_RETRY_MS = 250;
+const MAX_429_RETRY_MS = 10_000;
+
+export class TmdbApiError extends Error {
+  status: number;
+  retryAfterMs?: number;
+
+  constructor(message: string, status: number, retryAfterMs?: number) {
+    super(message);
+    this.name = 'TmdbApiError';
+    this.status = status;
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
+export function parseRetryAfterMs(
+  headerValue: string | null | undefined,
+  fallbackMs = DEFAULT_429_RETRY_MS,
+  nowMs = Date.now()
+): number {
+  const clampedFallback = Math.min(MAX_429_RETRY_MS, Math.max(MIN_429_RETRY_MS, fallbackMs));
+  if (!headerValue) return clampedFallback;
+
+  const trimmed = headerValue.trim();
+  if (!trimmed) return clampedFallback;
+
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return Math.min(MAX_429_RETRY_MS, Math.max(MIN_429_RETRY_MS, Math.round(seconds * 1000)));
+    }
+  }
+
+  const parsedDate = Date.parse(trimmed);
+  if (Number.isFinite(parsedDate)) {
+    const diffMs = parsedDate - nowMs;
+    return Math.min(MAX_429_RETRY_MS, Math.max(MIN_429_RETRY_MS, Math.round(diffMs)));
+  }
+
+  return clampedFallback;
+}
+
+export function formatTmdbHttpError(status: number, statusText?: string): string {
+  if (status === 401) {
+    return 'Clé API TMDB invalide ou expirée. Vérifiez-la dans « Paramètres ».';
+  }
+  if (status === 403) {
+    return 'Accès refusé par TMDB. Vérifiez votre clé API dans « Paramètres ».';
+  }
+  if (status === 404) {
+    return 'Série ou ressource introuvable sur TMDB.';
+  }
+  if (status === 429) {
+    return 'Limite de requêtes TMDB atteinte (429). Patientez quelques secondes avant de réessayer.';
+  }
+  if (status >= 500) {
+    return `Le serveur TMDB rencontre une erreur temporaire (${status}). Réessayez dans un instant.`;
+  }
+  const suffix = statusText?.trim() ? ` : ${statusText.trim()}` : '';
+  return `Erreur TMDB (${status}${suffix}).`;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise(resolve => {
+    setTimeout(resolve, ms);
+  });
+}
+
 async function tmdbFetch<T>(
   path: string,
   apiKey: string,
@@ -176,11 +247,42 @@ async function tmdbFetch<T>(
   for (const [k, v] of Object.entries(params)) {
     url.searchParams.set(k, v);
   }
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error(`TMDB ${response.status}: ${response.statusText}`);
+
+  for (let attempt = 0; attempt <= MAX_TMDB_429_RETRIES; attempt += 1) {
+    let response: Response;
+    try {
+      response = await fetch(url);
+    } catch {
+      throw new Error('Impossible de joindre TMDB. Vérifiez votre connexion internet.');
+    }
+
+    if (response.ok) {
+      return response.json() as Promise<T>;
+    }
+
+    if (response.status === 429) {
+      const retryAfterMs = parseRetryAfterMs(
+        response.headers.get('Retry-After'),
+        DEFAULT_429_RETRY_MS * (attempt + 1)
+      );
+      if (attempt < MAX_TMDB_429_RETRIES) {
+        await sleep(retryAfterMs);
+        continue;
+      }
+      throw new TmdbApiError(
+        formatTmdbHttpError(response.status, response.statusText),
+        response.status,
+        retryAfterMs
+      );
+    }
+
+    throw new TmdbApiError(
+      formatTmdbHttpError(response.status, response.statusText),
+      response.status
+    );
   }
-  return response.json() as Promise<T>;
+
+  throw new TmdbApiError(formatTmdbHttpError(429), 429);
 }
 
 export async function searchTmdbShows(
@@ -188,13 +290,24 @@ export async function searchTmdbShows(
   apiKey: string,
   language: TitleLanguage = DEFAULT_PRIMARY_LANGUAGE
 ): Promise<TmdbShowSummary[]> {
+  const normalized = normalizeTmdbSearchQuery(query);
   const data = await tmdbFetch<{ results?: TmdbShowSummary[] }>(
     '/search/tv',
     apiKey,
-    { query },
+    { query: normalized },
     language
   );
-  return data.results || [];
+  const results = data.results || [];
+  if (results.length === 0 && normalized !== query) {
+    const rawData = await tmdbFetch<{ results?: TmdbShowSummary[] }>(
+      '/search/tv',
+      apiKey,
+      { query },
+      language
+    );
+    return rawData.results || [];
+  }
+  return results;
 }
 
 export async function searchTmdbMovies(
@@ -202,13 +315,24 @@ export async function searchTmdbMovies(
   apiKey: string,
   language: TitleLanguage = DEFAULT_PRIMARY_LANGUAGE
 ): Promise<TmdbMovieSummary[]> {
+  const normalized = normalizeTmdbSearchQuery(query);
   const data = await tmdbFetch<{ results?: TmdbMovieSummary[] }>(
     '/search/movie',
     apiKey,
-    { query },
+    { query: normalized },
     language
   );
-  return data.results || [];
+  const results = data.results || [];
+  if (results.length === 0 && normalized !== query) {
+    const rawData = await tmdbFetch<{ results?: TmdbMovieSummary[] }>(
+      '/search/movie',
+      apiKey,
+      { query },
+      language
+    );
+    return rawData.results || [];
+  }
+  return results;
 }
 
 interface TmdbSeasonResponse {
