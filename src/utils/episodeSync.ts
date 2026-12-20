@@ -71,8 +71,8 @@ export function normalizeEpisodeTitle(title?: string | null): string {
     .trim();
 }
 
-function extractTitleDigits(normTitle: string): string {
-  return (normTitle.match(/\d+/g) || []).join('|');
+function extractTitleDigitList(normTitle: string): string[] {
+  return normTitle.match(/\d+/g) || [];
 }
 
 function tokenizeTitle(normTitle: string): string[] {
@@ -81,22 +81,76 @@ function tokenizeTitle(normTitle: string): string[] {
 }
 
 const PART_MARKER_PREFIX_RE =
-  /\b(?:part|partie|pt|ep|episode|chap|chapter|chapitre|act|acte|vol|volume|saison|season|tome|num|numero|no)\s*\d+\b/;
+  /\b(?:part|partie|pt|ep|episode|chap|chapter|chapitre|act|acte|vol|volume|saison|season|tome)\s*(\d+)\b/g;
 const PART_MARKER_SUFFIX_RE =
-  /\b\d+(?:er|re|ere|eme|e|st|nd|rd|th)?\s+(?:part|partie|pt|ep|episode|chap|chapter|chapitre|act|acte|vol|volume|saison|season|tome)\b/;
+  /\b(\d+)(?:er|re|ere|eme|e|st|nd|rd|th)\s+(?:part|partie|pt|ep|episode|chap|chapter|chapitre|act|acte|vol|volume|saison|season|tome)\b/g;
 
-function hasPartNumberMarker(normTitle: string): boolean {
-  return PART_MARKER_PREFIX_RE.test(normTitle) || PART_MARKER_SUFFIX_RE.test(normTitle);
+function extractPartNumbers(normTitle: string): string[] {
+  const nums: string[] = [];
+  for (const match of normTitle.matchAll(PART_MARKER_PREFIX_RE)) {
+    nums.push(match[1]);
+  }
+  for (const match of normTitle.matchAll(PART_MARKER_SUFFIX_RE)) {
+    nums.push(match[1]);
+  }
+  return nums;
 }
 
 function hasConflictingDigits(aNorm: string, bNorm: string): boolean {
-  const aDigits = extractTitleDigits(aNorm);
-  const bDigits = extractTitleDigits(bNorm);
-  if (!aDigits && !bDigits) return false;
-  if (aDigits && bDigits) return aDigits !== bDigits;
-  // Only one title contains digits: block only when paired with a part/episode marker
-  // (e.g. "Part 2", "Partie 1", "Episode 13", "2e partie") so prose numbers like "17 ans" still match.
-  return hasPartNumberMarker(aDigits ? aNorm : bNorm);
+  const aDigits = extractTitleDigitList(aNorm);
+  const bDigits = extractTitleDigitList(bNorm);
+  if (aDigits.length === 0 && bDigits.length === 0) return false;
+
+  const aParts = extractPartNumbers(aNorm);
+  const bParts = extractPartNumbers(bNorm);
+
+  // Both titles have explicit part/episode markers: require identical part numbers
+  if (aParts.length > 0 && bParts.length > 0) {
+    return aParts.join('|') !== bParts.join('|');
+  }
+
+  // Only one title has an explicit part/episode marker: allow matching when the other title
+  // contains that same number (even alongside prose digits like "années 70 (1)" vs "Partie 1"),
+  // and block when it does not (e.g. "années 70 (1)" vs "Partie 2", or "Finale" vs "Partie 2").
+  if (aParts.length > 0) {
+    const bSet = new Set(bDigits);
+    return !aParts.every(num => bSet.has(num));
+  }
+  if (bParts.length > 0) {
+    const aSet = new Set(aDigits);
+    return !bParts.every(num => aSet.has(num));
+  }
+
+  // Neither has explicit markers: if both contain digits, require identical digit sequences
+  if (aDigits.length > 0 && bDigits.length > 0) {
+    return aDigits.join('|') !== bDigits.join('|');
+  }
+
+  // Only one title contains prose digits (e.g. "17 ans", "années 70"): no conflict
+  return false;
+}
+
+const STOPWORDS = new Set([
+  // French articles, prepositions, conjunctions, pronouns, common auxiliaries
+  'le', 'la', 'les', 'un', 'une', 'des', 'de', 'du', 'd', 'l',
+  'et', 'ou', 'mais', 'donc', 'or', 'ni', 'car',
+  'a', 'au', 'aux', 'en', 'dans', 'sur', 'sous', 'pour', 'par', 'avec', 'sans', 'chez', 'vers',
+  'ce', 'cet', 'cette', 'ces', 'son', 'sa', 'ses', 'mon', 'ma', 'mes', 'ton', 'ta', 'tes',
+  'ne', 'pas', 'plus', 'que', 'qui', 'quoi', 'dont', 'est', 'sont',
+  // English articles, prepositions, conjunctions, pronouns, common auxiliaries
+  'the', 'an', 'of', 'to', 'in', 'on', 'at', 'for', 'by', 'with', 'from', 'into',
+  'and', 'but', 'nor', 'is', 'are', 'was', 'were', 'be', 'as', 'it', 'its', 'this', 'that',
+]);
+
+function filterSignificantTokens(tokens: string[]): string[] {
+  const filtered = tokens.filter(token => !STOPWORDS.has(token));
+  return filtered.length > 0 ? filtered : tokens;
+}
+
+function sumTokenChars(tokens: Iterable<string>): number {
+  let total = 0;
+  for (const token of tokens) total += token.length;
+  return total;
 }
 
 function titleSimilarity(aNorm: string, bNorm: string): number {
@@ -112,20 +166,36 @@ function titleSimilarity(aNorm: string, bNorm: string): number {
   const bTokens = tokenizeTitle(bNorm);
   if (aTokens.length === 0 || bTokens.length === 0) return 0;
 
-  const aSet = new Set(aTokens);
-  const bSet = new Set(bTokens);
-  let intersection = 0;
-  for (const token of aSet) {
-    if (bSet.has(token)) intersection += 1;
-  }
-  const tokenJaccard = intersection / (aSet.size + bSet.size - intersection);
+  const aSigTokens = filterSignificantTokens(aTokens);
+  const bSigTokens = filterSignificantTokens(bTokens);
 
-  const smallerTokens = aSet.size <= bSet.size ? aTokens : bTokens;
-  const smallerNorm = aNorm.length <= bNorm.length ? aNorm : bNorm;
+  const aSigSet = new Set(aSigTokens);
+  const bSigSet = new Set(bSigTokens);
+  let intersection = 0;
+  let matchedChars = 0;
+  for (const token of aSigSet) {
+    if (bSigSet.has(token)) {
+      intersection += 1;
+      matchedChars += token.length;
+    }
+  }
+  if (intersection === 0) return 0;
+
+  // Identical significant words after stripping liaison words (e.g. "La Chute" vs "Chute")
+  if (intersection === aSigSet.size && intersection === bSigSet.size) {
+    return 0.9;
+  }
+
+  const aChars = sumTokenChars(aSigSet);
+  const bChars = sumTokenChars(bSigSet);
+  const unionChars = aChars + bChars - matchedChars;
+  const charJaccard = unionChars > 0 ? matchedChars / unionChars : 0;
+
+  const smallerSet = aSigSet.size <= bSigSet.size ? aSigSet : bSigSet;
+  const smallerChars = sumTokenChars(smallerSet);
   const isFullTokenSubset =
-    intersection > 0 &&
-    intersection === Math.min(aSet.size, bSet.size) &&
-    (smallerTokens.length >= 2 || smallerNorm.length >= 6);
+    intersection === Math.min(aSigSet.size, bSigSet.size) &&
+    (smallerSet.size >= 2 || smallerChars >= 6);
 
   if (isFullTokenSubset) {
     return 0.85;
@@ -135,19 +205,19 @@ function titleSimilarity(aNorm: string, bNorm: string): number {
     aNorm.length >= 4 &&
     bNorm.length >= 4 &&
     (aNorm.includes(bNorm) || bNorm.includes(aNorm)) &&
-    tokenJaccard >= 0.5
+    charJaccard >= 0.5
   ) {
-    return Math.max(tokenJaccard, 0.8);
+    return Math.max(charJaccard, 0.8);
   }
 
-  if (intersection >= 2 && aSet.size >= 2 && bSet.size >= 2) {
-    // Allow partial title overlap (e.g. "Affaire Berrehouc • ..." vs "Affaire Katell Berrehouc")
-    // to contribute modestly so it can match when reinforced by same date / numbering bonuses.
-    const containment = intersection / Math.min(aSet.size, bSet.size);
-    return Math.max(tokenJaccard, containment * 0.72);
+  if (intersection >= 2 && aSigSet.size >= 2 && bSigSet.size >= 2) {
+    // Raw character-weighted containment of significant words (e.g. "Affaire Chillou • ..."
+    // vs "Affaire Chantal de Chillou": 14/21 = 66.7%) so the score matches user expectations
+    // directly before adding configured date/numbering bonuses.
+    return smallerChars > 0 ? matchedChars / smallerChars : 0;
   }
 
-  return tokenJaccard;
+  return charJaccard;
 }
 
 function computeRowDiffs(
@@ -305,7 +375,8 @@ function buildRowsByName(
       }
     }
 
-    // Pass 2: configurable fuzzy title match with optional same-date / same-number bonuses
+    // Pass 2: configurable fuzzy title match with 1x same-date / same-number bonuses
+    const pendingFallback: Array<{ ep: ClassifiedEpisode; norms: string[]; epAir: string }> = [];
     for (const { ep, norms } of pendingFuzzy) {
       let bestBucket: NameBucket | null = null;
       let bestRankScore = 0;
@@ -334,6 +405,54 @@ function buildRowsByName(
               bestRankScore = rankScore;
               bestBucket = b;
             }
+          }
+        }
+      }
+
+      if (bestBucket) {
+        bestBucket.cells[src] = ep;
+        for (const n of norms) {
+          if (!bestBucket.normTitles.includes(n)) bestBucket.normTitles.push(n);
+        }
+        usedBucketIds.add(bestBucket.id);
+      } else {
+        pendingFallback.push({ ep, norms, epAir });
+      }
+    }
+
+    // Pass 3: fallback among remaining unmatched episodes/buckets using 2x date & numbering bonuses
+    // (same threshold), so very different titles sharing the same air date and numbering can still align.
+    for (const { ep, norms, epAir } of pendingFallback) {
+      let bestBucket: NameBucket | null = null;
+      let bestRankScore = 0;
+
+      for (const b of buckets) {
+        if (usedBucketIds.has(b.id)) continue;
+
+        const dateBonus = bucketHasAir(b, epAir) ? config.sameDateBonus * 2 : 0;
+        const numberBonus = bucketHasNumber(b, ep.s, ep.e) ? config.sameNumberBonus * 2 : 0;
+        if (dateBonus === 0 && numberBonus === 0) continue;
+
+        const hasDigitConflict =
+          norms.length > 0 &&
+          b.normTitles.length > 0 &&
+          norms.every(epNorm => b.normTitles.every(bNorm => hasConflictingDigits(epNorm, bNorm)));
+        if (hasDigitConflict) continue;
+
+        let maxTitleSim = 0;
+        for (const epNorm of norms) {
+          for (const bNorm of b.normTitles) {
+            const sim = titleSimilarity(epNorm, bNorm);
+            if (sim > maxTitleSim) maxTitleSim = sim;
+          }
+        }
+
+        const combinedScore = Math.min(1, maxTitleSim + dateBonus + numberBonus);
+        if (combinedScore >= config.threshold) {
+          const rankScore = combinedScore + (b.anchorSeason === ep.s ? 0.01 : 0);
+          if (rankScore > bestRankScore) {
+            bestRankScore = rankScore;
+            bestBucket = b;
           }
         }
       }

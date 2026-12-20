@@ -595,7 +595,7 @@ export function Header({
               </div>
 
               <p className="text-[11px] text-[#777990]">
-                En mode Nom, le score combiné (similarité du titre + bonus) doit atteindre ce seuil. Les conflits de numérotation explicites (ex : Part 1 / Part 2) restent bloqués.
+                En mode Nom, le score combiné (similarité du titre + bonus) doit atteindre ce seuil. S&apos;il reste des épisodes non appairés, une passe de secours double les bonus de date et de numérotation (au même seuil). Les conflits explicites (ex : Part 1 / Part 2) restent bloqués.
               </p>
             </div>
 
@@ -673,7 +673,7 @@ export function Header({
 
               <div className="sm:col-span-2 lg:col-span-4 flex flex-wrap items-center justify-between gap-2 pt-1">
                 <span className="text-[11px] text-[#777990]">
-                  Les clés saisies ici sont mémorisées localement dans votre navigateur.
+                  Les autres paramètres sont mémorisés automatiquement ; ce bouton enregistre uniquement les clés API dans votre navigateur.
                 </span>
                 <button
                   type="submit"
@@ -682,7 +682,7 @@ export function Header({
                   {savedNotice ? (
                     <>
                       <Check className="w-3.5 h-3.5 text-[#90cea1]" aria-hidden="true" />
-                      <span>Paramètres enregistrés</span>
+                      <span>Clés API enregistrées</span>
                     </>
                   ) : (
                     <span>Enregistrer les clés API</span>

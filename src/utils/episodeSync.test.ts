@@ -272,7 +272,7 @@ test('alignEpisodesAcrossSources uses configurable threshold and same-date/same-
     },
   ];
 
-  // Default config (72% threshold, +20% date, +15% numbering): 0.48 + 0.20 + 0.15 = 0.83 -> match
+  // Default config (72% threshold, +20% date, +15% numbering): 0.727 + 0.20 + 0.15 -> match
   const matchedDefault = alignEpisodesAcrossSources({
     sources: ['tmdb', 'tvdb'],
     episodesBySource: { tmdb, tvdb },
@@ -284,20 +284,84 @@ test('alignEpisodesAcrossSources uses configurable threshold and same-date/same-
   assert.equal(matchedDefault.allRowsCount, 1);
   assert.equal(matchedDefault.filteredRows[0].cells.tvdb?.title, 'Affaire Katell Berrehouc');
 
-  // Strict threshold (90%): 0.83 < 0.90 -> no match
-  const strictResult = alignEpisodesAcrossSources({
+  // Strict threshold (80%) with zero bonuses: 0.727 < 0.80 -> no match
+  const strictNoBonusResult = alignEpisodesAcrossSources({
     sources: ['tmdb', 'tvdb'],
     episodesBySource: { tmdb, tvdb },
     loadedSources: ['tmdb', 'tvdb'],
     syncMode: 'name',
     query: '',
     season: 'all',
-    nameSyncConfig: { threshold: 0.9, sameDateBonus: 0.2, sameNumberBonus: 0.15 },
+    nameSyncConfig: { threshold: 0.8, sameDateBonus: 0, sameNumberBonus: 0 },
   });
-  assert.equal(strictResult.allRowsCount, 2);
+  assert.equal(strictNoBonusResult.allRowsCount, 2);
 
-  // Zero bonuses with default 72% threshold: 0.48 < 0.72 -> no match
-  const noBonusResult = alignEpisodesAcrossSources({
+  // Strict threshold (80%) with date bonus (+10%): 0.727 + 0.10 = 0.827 >= 0.80 -> match
+  const strictWithBonusResult = alignEpisodesAcrossSources({
+    sources: ['tmdb', 'tvdb'],
+    episodesBySource: { tmdb, tvdb },
+    loadedSources: ['tmdb', 'tvdb'],
+    syncMode: 'name',
+    query: '',
+    season: 'all',
+    nameSyncConfig: { threshold: 0.8, sameDateBonus: 0.1, sameNumberBonus: 0 },
+  });
+  assert.equal(strictWithBonusResult.allRowsCount, 1);
+});
+
+test('alignEpisodesAcrossSources ignores liaison stopwords and weights matches by raw character containment', () => {
+  const tmdb = [
+    makeEp(1, 1, 'La Chute', '2021-01-01'),
+    makeEp(1, 2, 'The One with the Cat', '2021-01-08'),
+    makeEp(1, 3, 'Affaire Chillou • 19 ans de recherches pour la vérité', '2021-02-20'),
+  ];
+  const tvdb = [
+    makeEp(1, 1, 'Chute', '2021-01-01'),
+    makeEp(1, 2, 'The One with the Dog', '2021-01-08'),
+    makeEp(1, 3, 'Affaire Chantal de Chillou', '2021-02-13'),
+  ];
+
+  // User config (80% threshold, +30% date, +20% num):
+  // - "La Chute" vs "Chute" -> 90% -> match
+  // - "The One with the Cat" vs "... Dog" -> 33.3% + 30% + 20% = 83.3% (tested at default below)
+  // - "Affaire Chillou" vs "Affaire Chantal de Chillou" -> 14/21 = 66.7% + 20% (num) = 86.7% >= 80% -> match
+  const userResult = alignEpisodesAcrossSources({
+    sources: ['tmdb', 'tvdb'],
+    episodesBySource: { tmdb, tvdb },
+    loadedSources: ['tmdb', 'tvdb'],
+    syncMode: 'name',
+    query: '',
+    season: 'all',
+    nameSyncConfig: { threshold: 0.8, sameDateBonus: 0.3, sameNumberBonus: 0.2 },
+  });
+
+  const chuteRow = userResult.filteredRows.find(r => r.cells.tmdb?.title === 'La Chute');
+  assert.ok(chuteRow);
+  assert.equal(chuteRow.cells.tvdb?.title, 'Chute');
+
+  const chillouRow = userResult.filteredRows.find(r =>
+    r.cells.tmdb?.title.startsWith('Affaire Chillou')
+  );
+  assert.ok(chillouRow);
+  assert.equal(chillouRow.cells.tvdb?.title, 'Affaire Chantal de Chillou');
+
+  // With default settings (72% threshold, +20% date, +15% num):
+  // Test unrelated titles on different date & number stay unmatched even in Pass 3.
+  const catDiff = alignEpisodesAcrossSources({
+    sources: ['tmdb', 'tvdb'],
+    episodesBySource: {
+      tmdb: [makeEp(1, 2, 'The One with the Cat', '2021-01-08')],
+      tvdb: [makeEp(1, 3, 'The One with the Dog', '2021-01-15')],
+    },
+    loadedSources: ['tmdb', 'tvdb'],
+    syncMode: 'name',
+    query: '',
+    season: 'all',
+  });
+  assert.equal(catDiff.allRowsCount, 2);
+
+  // Without bonuses at default 72% threshold: "Affaire Chillou" (66.7%) < 72% -> NO match
+  const noBonusChillou = alignEpisodesAcrossSources({
     sources: ['tmdb', 'tvdb'],
     episodesBySource: { tmdb, tvdb },
     loadedSources: ['tmdb', 'tvdb'],
@@ -306,7 +370,139 @@ test('alignEpisodesAcrossSources uses configurable threshold and same-date/same-
     season: 'all',
     nameSyncConfig: { threshold: 0.72, sameDateBonus: 0, sameNumberBonus: 0 },
   });
-  assert.equal(noBonusResult.allRowsCount, 2);
+  const chillouUnmatched = noBonusChillou.filteredRows.find(r =>
+    r.cells.tmdb?.title.startsWith('Affaire Chillou')
+  );
+  assert.ok(chillouUnmatched);
+  assert.equal(chillouUnmatched.cells.tvdb, null);
 });
+
+test('alignEpisodesAcrossSources runs Pass 3 fallback with 2x date and numbering bonuses on remaining unmatched episodes', () => {
+  const tmdb = [
+    makeEp(1, 1, 'Chute libre', '2008-01-20'),
+    makeEp(1, 2, 'Le Choix', '2008-01-27'),
+    makeEp(1, 3, 'Titre totalement différent A', '2008-02-03'),
+    makeEp(1, 4, 'Part 1', '2008-02-10'),
+  ];
+  const tvdb = [
+    makeEp(1, 1, 'Chute libre', '2008-01-20'),
+    makeEp(1, 2, "Cat's in the Bag...", '2008-01-27'),
+    makeEp(1, 3, 'Unrelated English Title B', '2008-02-10'), // different date
+    makeEp(1, 4, 'Part 2', '2008-02-10'), // same date/number but explicit digit conflict
+  ];
+
+  // With user-like bonuses (+20% date, +15% num) and 70% threshold:
+  // - S01E01: Pass 1 exact match
+  // - S01E02: 0% title overlap -> fails Pass 2 -> Pass 3 gives 2*20% + 2*15% = 70% >= 70% -> MATCH
+  // - S01E03: only same number (no same date) -> Pass 3 gives 2*15% = 30% < 70% -> NO match
+  // - S01E04: "Part 1" vs "Part 2" -> explicit digit conflict -> BLOCKED even in Pass 3
+  const result = alignEpisodesAcrossSources({
+    sources: ['tmdb', 'tvdb'],
+    episodesBySource: { tmdb, tvdb },
+    loadedSources: ['tmdb', 'tvdb'],
+    syncMode: 'name',
+    query: '',
+    season: 'all',
+    nameSyncConfig: { threshold: 0.7, sameDateBonus: 0.2, sameNumberBonus: 0.15 },
+  });
+
+  const s1e2 = result.filteredRows.find(r => r.cells.tmdb?.code === 'S01E02');
+  assert.ok(s1e2);
+  assert.equal(s1e2.cells.tvdb?.title, "Cat's in the Bag...");
+
+  const s1e3 = result.filteredRows.find(r => r.cells.tmdb?.code === 'S01E03');
+  assert.ok(s1e3);
+  assert.equal(s1e3.cells.tvdb, null);
+
+  const s1e4 = result.filteredRows.find(r => r.cells.tmdb?.code === 'S01E04');
+  assert.ok(s1e4);
+  assert.equal(s1e4.cells.tvdb, null);
+});
+
+test('alignEpisodesAcrossSources aligns double episodes combining prose digits and part numbers (e.g. années 70 (1) vs Partie 1)', () => {
+  const tmdb = [
+    {
+      ...makeEp(1, 15, 'Affaire Brigitte Dewèvre • Le fait divers qui a bouleversé les années 70 (1)', '2021-05-08'),
+      secondaryTitle: 'Episode 15',
+    },
+    {
+      ...makeEp(1, 16, 'Affaire Brigitte Dewèvre • Le fait divers qui a bouleversé les années 70 (2)', '2021-05-08'),
+      secondaryTitle: 'Episode 16',
+    },
+  ];
+  const tvdb = [
+    {
+      ...makeEp(1, 15, 'Affaire Brigitte Dewèvre dite de « Bruay-en-Artois » – Partie 1', '2021-05-08'),
+      secondaryTitle: 'Brigitte Dewèvre case known as “Bruay-en-Artois” – part 1',
+    },
+    {
+      ...makeEp(1, 16, 'Affaire Brigitte Dewèvre dite de « Bruay-en-Artois » – Partie 2', '2021-05-08'),
+      secondaryTitle: 'Brigitte Dewèvre case known as “Bruay-en-Artois” – part 2',
+    },
+  ];
+
+  const result = alignEpisodesAcrossSources({
+    sources: ['tmdb', 'tvdb'],
+    episodesBySource: { tmdb, tvdb },
+    loadedSources: ['tmdb', 'tvdb'],
+    syncMode: 'name',
+    query: '',
+    season: 'all',
+    nameSyncConfig: { threshold: 0.8, sameDateBonus: 0.3, sameNumberBonus: 0.2 },
+  });
+
+  assert.equal(result.allRowsCount, 2);
+  const s1e15 = result.filteredRows.find(r => r.cells.tmdb?.code === 'S01E15');
+  assert.ok(s1e15);
+  assert.equal(s1e15.cells.tvdb?.code, 'S01E15');
+
+  const s1e16 = result.filteredRows.find(r => r.cells.tmdb?.code === 'S01E16');
+  assert.ok(s1e16);
+  assert.equal(s1e16.cells.tvdb?.code, 'S01E16');
+});
+
+test('alignEpisodesAcrossSources aligns double episodes containing numéro 1 / n°1 alongside (1)/(2) and Partie 1/Partie 2', () => {
+  const tmdb = [
+    {
+      ...makeEp(5, 27, 'Affaire Lionel Cardon • Ennemi public numéro 1 (1)', '2025-02-15'),
+      secondaryTitle: 'Episode 27',
+    },
+    {
+      ...makeEp(5, 28, 'Affaire Lionel Cardon • Ennemi public numéro 1 (2)', '2025-02-15'),
+      secondaryTitle: 'Episode 28',
+    },
+  ];
+  const tvdb = [
+    {
+      ...makeEp(5, 27, 'Affaire Lionel Cardon, ennemi public n°1 – Partie 1', '2025-02-15'),
+      secondaryTitle: 'Lionel Cardon affair, public enemy n°1 (part 1)',
+    },
+    {
+      ...makeEp(5, 28, 'Affaire Lionel Cardon, ennemi public n°1 – Partie 2', '2025-02-15'),
+      secondaryTitle: 'Lionel Cardon affair, public enemy n°1 (part 2)',
+    },
+  ];
+
+  const result = alignEpisodesAcrossSources({
+    sources: ['tmdb', 'tvdb'],
+    episodesBySource: { tmdb, tvdb },
+    loadedSources: ['tmdb', 'tvdb'],
+    syncMode: 'name',
+    query: '',
+    season: 'all',
+    nameSyncConfig: { threshold: 0.8, sameDateBonus: 0.3, sameNumberBonus: 0.2 },
+  });
+
+  assert.equal(result.allRowsCount, 2);
+  const s5e27 = result.filteredRows.find(r => r.cells.tmdb?.code === 'S05E27');
+  assert.ok(s5e27);
+  assert.equal(s5e27.cells.tvdb?.code, 'S05E27');
+
+  const s5e28 = result.filteredRows.find(r => r.cells.tmdb?.code === 'S05E28');
+  assert.ok(s5e28);
+  assert.equal(s5e28.cells.tvdb?.code, 'S05E28');
+});
+
+
 
 
