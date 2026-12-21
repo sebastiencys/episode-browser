@@ -191,20 +191,27 @@ export function ShowHeaderCard({
       setIdsError('');
       return;
     }
-    setTvdbInput(
+    const initialTvdb =
       manualOverride?.tvdb_id !== undefined
         ? String(manualOverride.tvdb_id)
         : tmdbExternalIds?.tvdb_id
           ? String(tmdbExternalIds.tvdb_id)
-          : ''
-    );
-    setImdbInput(
+          : '';
+    const initialImdb =
       manualOverride?.imdb_id !== undefined
         ? manualOverride.imdb_id
-        : tmdbExternalIds?.imdb_id || ''
-    );
+        : tmdbExternalIds?.imdb_id || '';
+    setTvdbInput(initialTvdb);
+    setImdbInput(initialImdb);
     setIdsError('');
     setIsEditingIds(true);
+
+    if (!initialTvdb && hasTvdbAccess && !hasSearchedTvdb && !isSearchingTvdb) {
+      void handleLookupTvdb();
+    }
+    if (!initialImdb && hasImdbAccess && !hasSearchedImdb && !isSearchingImdb) {
+      void handleLookupImdb();
+    }
   };
 
   const handleSubmitIds = (e: FormEvent) => {
