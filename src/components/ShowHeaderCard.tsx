@@ -1,6 +1,23 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ArrowLeft, Check, ExternalLink, Film, Globe, Pencil, RotateCcw, X } from 'lucide-react';
-import { POSTER_THUMB, buildShowExternalLinks } from '../services/tmdbApi';
+import {
+  ArrowLeft,
+  Check,
+  ExternalLink,
+  Film,
+  Globe,
+  Link2,
+  Loader2,
+  Pencil,
+  RotateCcw,
+  Search,
+  X,
+} from 'lucide-react';
+import {
+  POSTER_THUMB,
+  buildShowExternalLinks,
+  searchTvdbViaProxy,
+  type TvdbSearchSuggestion,
+} from '../services/tmdbApi';
 import type {
   EpisodeSource,
   TitleLanguage,
@@ -25,6 +42,10 @@ interface ShowHeaderCardProps {
   tmdbExternalIds?: TmdbExternalIds | null;
   manualOverride?: ManualExternalIdOverride | null;
   onSaveManualExternalIds: (override: ManualExternalIdOverride | null) => void;
+  hasTvdbAccess?: boolean;
+  tvdbApiKey?: string;
+  tvdbPin?: string;
+  shareUrl?: string;
   totalEpisodes: number;
   selectedSources: EpisodeSource[];
   sourceLanguages: Partial<Record<EpisodeSource, TitleLanguage>>;
@@ -45,6 +66,10 @@ export function ShowHeaderCard({
   tmdbExternalIds,
   manualOverride,
   onSaveManualExternalIds,
+  hasTvdbAccess = false,
+  tvdbApiKey,
+  tvdbPin,
+  shareUrl,
   totalEpisodes,
   selectedSources,
   sourceLanguages,
@@ -57,6 +82,11 @@ export function ShowHeaderCard({
   const [tvdbInput, setTvdbInput] = useState('');
   const [imdbInput, setImdbInput] = useState('');
   const [idsError, setIdsError] = useState('');
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [tvdbSuggestions, setTvdbSuggestions] = useState<TvdbSearchSuggestion[]>([]);
+  const [isSearchingTvdb, setIsSearchingTvdb] = useState(false);
+  const [tvdbSearchError, setTvdbSearchError] = useState('');
+  const [hasSearchedTvdb, setHasSearchedTvdb] = useState(false);
 
   const hasManualOverride = Boolean(
     manualOverride?.tvdb_id !== undefined || manualOverride?.imdb_id !== undefined
@@ -67,7 +97,46 @@ export function ShowHeaderCard({
     setIdsError('');
     setTvdbInput('');
     setImdbInput('');
+    setCopiedLink(false);
+    setTvdbSuggestions([]);
+    setTvdbSearchError('');
+    setHasSearchedTvdb(false);
   }, [show.id]);
+
+  const handleCopyShareLink = async () => {
+    const targetUrl = shareUrl || (typeof window !== 'undefined' ? window.location.href : '');
+    if (!targetUrl) return;
+    try {
+      await navigator.clipboard.writeText(targetUrl);
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 1800);
+    } catch {
+      // Fallback ignored if clipboard is unavailable
+    }
+  };
+
+  const handleLookupTvdb = async () => {
+    const lookupTitle = (show.name || show.original_name || '').trim();
+    if (!lookupTitle) return;
+    setIsSearchingTvdb(true);
+    setTvdbSearchError('');
+    setHasSearchedTvdb(true);
+    try {
+      const results = await searchTvdbViaProxy({
+        query: lookupTitle,
+        apiKey: tvdbApiKey || undefined,
+        pin: tvdbPin || undefined,
+      });
+      setTvdbSuggestions(results);
+    } catch (err) {
+      setTvdbSuggestions([]);
+      setTvdbSearchError(
+        err instanceof Error ? err.message : 'Recherche TVDB impossible.'
+      );
+    } finally {
+      setIsSearchingTvdb(false);
+    }
+  };
 
   const openIdsEditor = () => {
     if (isEditingIds) {
@@ -175,14 +244,35 @@ export function ShowHeaderCard({
               )}
             </h2>
 
-            <button
-              type="button"
-              onClick={onBack}
-              className="inline-flex items-center gap-1.5 bg-[#20202a] hover:bg-[#2a2a36] border border-[#323240] text-[#e6e7ef] text-xs font-semibold px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Retour</span>
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => void handleCopyShareLink()}
+                title="Copier le lien direct vers cette série et sa vue actuelle"
+                className="inline-flex items-center gap-1.5 bg-[#18181f] hover:bg-[#23232e] border border-[#2c2c38] text-[#c7c9d8] hover:text-[#66d9f7] text-xs font-semibold px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {copiedLink ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-[#90cea1]" aria-hidden="true" />
+                    <span className="text-[#90cea1]">Copié</span>
+                  </>
+                ) : (
+                  <>
+                    <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span className="hidden sm:inline">Lien</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={onBack}
+                className="inline-flex items-center gap-1.5 bg-[#20202a] hover:bg-[#2a2a36] border border-[#323240] text-[#e6e7ef] text-xs font-semibold px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Retour</span>
+              </button>
+            </div>
           </div>
 
           <div className="text-xs sm:text-sm text-[#9ca0b5] mt-1.5 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -325,6 +415,87 @@ export function ShowHeaderCard({
                   />
                 </label>
               </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px]">
+                <a
+                  href={`https://thetvdb.com/search?query=${encodeURIComponent(title)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[#90cea1] hover:text-[#b4e3c1] underline underline-offset-2"
+                >
+                  <Search className="w-3 h-3" aria-hidden="true" />
+                  <span>Chercher sur TVDB</span>
+                  <ExternalLink className="w-2.5 h-2.5" aria-hidden="true" />
+                </a>
+                <a
+                  href={`https://www.imdb.com/find/?q=${encodeURIComponent(title)}&s=tt&ttype=tv`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-amber-300 hover:text-amber-200 underline underline-offset-2"
+                >
+                  <Search className="w-3 h-3" aria-hidden="true" />
+                  <span>Chercher sur IMDb</span>
+                  <ExternalLink className="w-2.5 h-2.5" aria-hidden="true" />
+                </a>
+                {hasTvdbAccess && (
+                  <button
+                    type="button"
+                    disabled={isSearchingTvdb}
+                    onClick={() => void handleLookupTvdb()}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#90cea1]/40 bg-[#1a221d] hover:bg-[#222f27] text-[#90cea1] font-medium transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    {isSearchingTvdb ? (
+                      <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Search className="w-3 h-3" aria-hidden="true" />
+                    )}
+                    <span>Suggérer via API TVDB</span>
+                  </button>
+                )}
+              </div>
+
+              {tvdbSearchError && (
+                <p className="text-[11px] text-amber-300" role="alert">
+                  {tvdbSearchError}
+                </p>
+              )}
+
+              {hasSearchedTvdb && !isSearchingTvdb && !tvdbSearchError && tvdbSuggestions.length === 0 && (
+                <p className="text-[11px] text-[#8e90a6]">
+                  Aucune correspondance trouvée sur l&apos;API TVDB pour « {title} ».
+                </p>
+              )}
+
+              {tvdbSuggestions.length > 0 && (
+                <div className="space-y-1 pt-1 border-t border-[#23232f]">
+                  <div className="text-[11px] text-[#8e90a6]">
+                    Cliquez pour pré-remplir les identifiants :
+                  </div>
+                  <div className="flex flex-col gap-1 max-h-40 overflow-y-auto">
+                    {tvdbSuggestions.map(s => (
+                      <button
+                        key={s.tvdbId}
+                        type="button"
+                        onClick={() => {
+                          setTvdbInput(String(s.tvdbId));
+                          if (s.imdbId) setImdbInput(s.imdbId);
+                          setIdsError('');
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-md bg-[#141418] hover:bg-[#1e222e] border border-[#272732] hover:border-[#90cea1]/50 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                      >
+                        <span className="text-xs text-[#e6e7ef] truncate">
+                          {s.name}
+                          {s.year ? <span className="text-[#8e90a6]"> ({s.year})</span> : null}
+                        </span>
+                        <span className="text-[11px] text-[#90cea1] shrink-0 tabular-nums">
+                          TVDB {s.tvdbId}
+                          {s.imdbId ? ` · ${s.imdbId}` : ''}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {idsError && (
                 <p className="text-xs text-amber-300" role="alert">

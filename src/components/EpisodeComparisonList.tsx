@@ -511,7 +511,7 @@ export function EpisodeComparisonList({
                   role="alert"
                   className="rounded-md bg-amber-500/[0.07] border border-amber-400/30 p-2.5 space-y-2"
                 >
-                  <p className="text-xs text-amber-200 leading-relaxed">{err}</p>
+                  <p className="text-xs text-amber-200 leading-relaxed break-words">{err}</p>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"

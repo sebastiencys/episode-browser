@@ -31,13 +31,101 @@ export class ProviderValidationError extends Error {
   }
 }
 
+const MAX_UPSTREAM_429_RETRIES = 2;
+const DEFAULT_429_WAIT_MS = 1000;
+const MIN_429_WAIT_MS = 250;
+const MAX_429_WAIT_MS = 5000;
+
 export class ProviderUpstreamError extends Error {
   status: number;
+  retryAfter?: string | null;
 
-  constructor(message: string, status = 502) {
+  constructor(message: string, status = 502, retryAfter?: string | null) {
     super(message);
     this.name = 'ProviderUpstreamError';
     this.status = status;
+    this.retryAfter = retryAfter;
+  }
+}
+
+export function parseUpstreamRetryAfterMs(
+  headerValue: string | null | undefined,
+  fallbackMs = DEFAULT_429_WAIT_MS,
+  nowMs = Date.now()
+): number {
+  const clampedFallback = Math.min(MAX_429_WAIT_MS, Math.max(MIN_429_WAIT_MS, fallbackMs));
+  if (!headerValue) return clampedFallback;
+  const trimmed = headerValue.trim();
+  if (!trimmed) return clampedFallback;
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    const secs = Number(trimmed);
+    if (Number.isFinite(secs) && secs >= 0) {
+      return Math.min(MAX_429_WAIT_MS, Math.max(MIN_429_WAIT_MS, Math.round(secs * 1000)));
+    }
+  }
+  const parsedDate = Date.parse(trimmed);
+  if (Number.isFinite(parsedDate)) {
+    return Math.min(MAX_429_WAIT_MS, Math.max(MIN_429_WAIT_MS, Math.round(parsedDate - nowMs)));
+  }
+  return clampedFallback;
+}
+
+async function fetchWith429Retry(
+  url: string | URL,
+  init: RequestInit,
+  providerLabel: string
+): Promise<Response> {
+  for (let attempt = 0; attempt <= MAX_UPSTREAM_429_RETRIES; attempt += 1) {
+    const response = await fetch(url, init);
+    if (response.status !== 429) {
+      return response;
+    }
+    const retryAfterHeader = response.headers.get('Retry-After');
+    if (attempt < MAX_UPSTREAM_429_RETRIES) {
+      const waitMs = parseUpstreamRetryAfterMs(retryAfterHeader, DEFAULT_429_WAIT_MS * (attempt + 1));
+      await new Promise(resolve => setTimeout(resolve, waitMs));
+      continue;
+    }
+    throw new ProviderUpstreamError(
+      `Limite de requêtes ${providerLabel} atteinte (429). Patientez quelques secondes avant de réessayer.`,
+      429,
+      retryAfterHeader
+    );
+  }
+  throw new ProviderUpstreamError(
+    `Limite de requêtes ${providerLabel} atteinte (429). Patientez quelques secondes avant de réessayer.`,
+    429
+  );
+}
+
+export async function readUpstreamJson<T>(
+  response: Response,
+  providerLabel: string
+): Promise<T> {
+  const rawText = await response.text();
+  const contentType = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    throw new ProviderUpstreamError(
+      `Réponse vide de ${providerLabel} (HTTP ${response.status}).`,
+      502
+    );
+  }
+  try {
+    return JSON.parse(trimmed) as T;
+  } catch {
+    const snippet = trimmed
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 140);
+    const typePart = contentType ? `, ${contentType}` : '';
+    throw new ProviderUpstreamError(
+      `Réponse invalide (non-JSON) de ${providerLabel} (HTTP ${response.status}${typePart})${snippet ? ` : ${snippet}` : '.'}`,
+      502
+    );
   }
 }
 
@@ -381,15 +469,19 @@ async function getTvdbBearerToken(
   const loginBody: Record<string, string> = { apikey: apiKey };
   if (pin) loginBody.pin = pin;
 
-  const response = await fetch(`${TVDB_BASE}/login`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
+  const response = await fetchWith429Retry(
+    `${TVDB_BASE}/login`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(loginBody),
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     },
-    body: JSON.stringify(loginBody),
-    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-  });
+    'TVDB'
+  );
 
   if (response.status === 401 || response.status === 403) {
     throw new ProviderUpstreamError(
@@ -402,7 +494,7 @@ async function getTvdbBearerToken(
     throw new ProviderUpstreamError(`Erreur TVDB (${response.status}) lors de l’authentification.`, 502);
   }
 
-  const payload = (await response.json()) as { data?: { token?: string } };
+  const payload = await readUpstreamJson<{ data?: { token?: string } }>(response, 'TVDB');
   const token = payload?.data?.token;
   if (!token) {
     throw new ProviderUpstreamError('Réponse d’authentification TVDB invalide.', 502);
@@ -433,13 +525,17 @@ async function fetchTvdbPaginatedEpisodes(
   while (page < MAX_TVDB_PAGES) {
     const langSegment = lang ? `/${encodeURIComponent(lang)}` : '';
     const url = `${TVDB_BASE}/series/${encodeURIComponent(String(tvdbId))}/episodes/${encodeURIComponent(seasonType)}${langSegment}?page=${page}`;
-    const response = await fetch(url, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/json',
+    const response = await fetchWith429Retry(
+      url,
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       },
-      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-    });
+      'TVDB'
+    );
 
     if (response.status === 401) {
       throw new ProviderUpstreamError('Session TVDB expirée.', 401);
@@ -454,7 +550,7 @@ async function fetchTvdbPaginatedEpisodes(
       throw new ProviderUpstreamError(`Erreur TVDB (${response.status}).`, 502);
     }
 
-    const payload = (await response.json()) as TvdbEpisodesApiResponse;
+    const payload = await readUpstreamJson<TvdbEpisodesApiResponse>(response, 'TVDB');
     const episodes = payload?.data?.episodes || [];
     collected.push(...episodes);
 
@@ -507,7 +603,7 @@ export async function fetchTvdbEpisodesForShow(req: ValidatedTvdbRequest): Promi
               secondaryTvdbCode
             );
           } catch (err) {
-            if (err instanceof ProviderUpstreamError && err.status === 401) {
+            if (err instanceof ProviderUpstreamError && (err.status === 401 || err.status === 429)) {
               throw err;
             }
           }
@@ -523,7 +619,7 @@ export async function fetchTvdbEpisodesForShow(req: ValidatedTvdbRequest): Promi
         };
       }
     } catch (err) {
-      if (err instanceof ProviderUpstreamError && err.status === 401) {
+      if (err instanceof ProviderUpstreamError && (err.status === 401 || err.status === 429)) {
         throw err;
       }
     }
@@ -540,7 +636,7 @@ export async function fetchTvdbEpisodesForShow(req: ValidatedTvdbRequest): Promi
           return { records: secAsFallback, secondaryRecords: [], language: secondaryLocale };
         }
       } catch (err) {
-        if (err instanceof ProviderUpstreamError && err.status === 401) {
+        if (err instanceof ProviderUpstreamError && (err.status === 401 || err.status === 429)) {
           throw err;
         }
       }
@@ -558,7 +654,7 @@ export async function fetchTvdbEpisodesForShow(req: ValidatedTvdbRequest): Promi
           return { records: engRecords, secondaryRecords: [], language: 'en-US' };
         }
       } catch (err) {
-        if (err instanceof ProviderUpstreamError && err.status === 401) {
+        if (err instanceof ProviderUpstreamError && (err.status === 401 || err.status === 429)) {
           throw err;
         }
       }
@@ -621,10 +717,14 @@ async function fetchOmdbJson(params: Record<string, string>): Promise<OmdbRespon
     url.searchParams.set(k, v);
   }
 
-  const response = await fetch(url, {
-    headers: { Accept: 'application/json' },
-    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-  });
+  const response = await fetchWith429Retry(
+    url,
+    {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+    },
+    'OMDb'
+  );
 
   if (response.status === 401) {
     throw new ProviderUpstreamError('Clé API OMDb invalide ou non activée.', 401);
@@ -633,7 +733,7 @@ async function fetchOmdbJson(params: Record<string, string>): Promise<OmdbRespon
     throw new ProviderUpstreamError(`Erreur OMDb (${response.status}).`, 502);
   }
 
-  const data = (await response.json()) as OmdbResponsePayload;
+  const data = await readUpstreamJson<OmdbResponsePayload>(response, 'OMDb');
   if (data.Response === 'False') {
     const msg = (data.Error || '').toLowerCase();
     if (msg.includes('invalid api key')) {
@@ -698,4 +798,158 @@ export async function fetchImdbEpisodesViaOmdb(
     sourceUrl: `https://www.imdb.com/title/${encodeURIComponent(req.imdbId)}/episodes/`,
     language: 'en-US',
   };
+}
+
+export interface ValidatedTvdbSearchRequest {
+  query: string;
+  apiKey: string;
+  pin: string;
+}
+
+export interface TvdbSearchSuggestion {
+  tvdbId: number;
+  name: string;
+  year: string;
+  imdbId?: string;
+  url: string;
+}
+
+export function validateTvdbSearchRequest(
+  body: unknown,
+  env: { TVDB_API_KEY?: string; TVDB_PIN?: string }
+): ValidatedTvdbSearchRequest {
+  const payload = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+  const query = typeof payload.query === 'string' ? payload.query.trim() : '';
+  if (!query || query.length > 120) {
+    throw new ProviderValidationError('Requête de recherche TVDB invalide.');
+  }
+
+  const clientKey = typeof payload.apiKey === 'string' ? payload.apiKey.trim() : '';
+  const serverKey = (env.TVDB_API_KEY || '').trim();
+  const apiKey = clientKey || serverKey;
+  if (!apiKey) {
+    throw new ProviderValidationError(
+      'Clé API TVDB manquante. Renseignez-la dans « Paramètres » ou via TVDB_API_KEY sur le serveur.'
+    );
+  }
+  if (apiKey.length > 256) {
+    throw new ProviderValidationError('Clé API TVDB invalide.');
+  }
+
+  const clientPin = typeof payload.pin === 'string' ? payload.pin.trim() : '';
+  const serverPin = (env.TVDB_PIN || '').trim();
+  const pin = clientPin || serverPin;
+  if (pin.length > 64) {
+    throw new ProviderValidationError('Code PIN TVDB invalide.');
+  }
+
+  return { query, apiKey, pin };
+}
+
+interface TvdbSearchRawItem {
+  id?: string | number;
+  tvdb_id?: string | number;
+  name?: string;
+  year?: string | number;
+  first_air_time?: string;
+  translations?: Record<string, string>;
+  remote_ids?: Array<{ id?: string; sourceName?: string }>;
+}
+
+export function normalizeTvdbSearchResults(items: TvdbSearchRawItem[]): TvdbSearchSuggestion[] {
+  const suggestions: TvdbSearchSuggestion[] = [];
+  const seen = new Set<number>();
+
+  for (const item of items) {
+    const rawId =
+      item.tvdb_id !== undefined
+        ? String(item.tvdb_id)
+        : typeof item.id === 'string'
+          ? item.id.replace(/^series-/i, '')
+          : String(item.id ?? '');
+    const tvdbId = /^\d{1,10}$/.test(rawId.trim()) ? Number(rawId.trim()) : NaN;
+    if (!Number.isInteger(tvdbId) || tvdbId <= 0 || seen.has(tvdbId)) continue;
+    seen.add(tvdbId);
+
+    const name =
+      (item.translations?.fra || '').trim() ||
+      (item.name || '').trim() ||
+      (item.translations?.eng || '').trim() ||
+      `TVDB #${tvdbId}`;
+
+    const yearRaw =
+      typeof item.year === 'string' || typeof item.year === 'number'
+        ? String(item.year).slice(0, 4)
+        : typeof item.first_air_time === 'string'
+          ? item.first_air_time.slice(0, 4)
+          : '';
+    const year = /^\d{4}$/.test(yearRaw) ? yearRaw : '';
+
+    let imdbId: string | undefined;
+    if (Array.isArray(item.remote_ids)) {
+      for (const remote of item.remote_ids) {
+        if (
+          typeof remote?.id === 'string' &&
+          /^tt\d{6,10}$/i.test(remote.id.trim())
+        ) {
+          imdbId = remote.id.trim().toLowerCase();
+          break;
+        }
+      }
+    }
+
+    suggestions.push({
+      tvdbId,
+      name,
+      year,
+      imdbId,
+      url: `https://www.thetvdb.com/dereferrer/series/${encodeURIComponent(String(tvdbId))}`,
+    });
+
+    if (suggestions.length >= 6) break;
+  }
+
+  return suggestions;
+}
+
+export async function searchTvdbSeries(
+  req: ValidatedTvdbSearchRequest
+): Promise<TvdbSearchSuggestion[]> {
+  let token = await getTvdbBearerToken(req.apiKey, req.pin, false);
+
+  const runSearch = async (bearer: string) => {
+    const url = new URL(`${TVDB_BASE}/search`);
+    url.searchParams.set('query', req.query);
+    url.searchParams.set('type', 'series');
+    url.searchParams.set('limit', '8');
+    const response = await fetchWith429Retry(
+      url,
+      {
+        headers: {
+          Authorization: `Bearer ${bearer}`,
+          Accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      },
+      'TVDB'
+    );
+    if (response.status === 401) {
+      throw new ProviderUpstreamError('Session TVDB expirée.', 401);
+    }
+    if (!response.ok) {
+      throw new ProviderUpstreamError(`Erreur TVDB (${response.status}).`, 502);
+    }
+    const payload = await readUpstreamJson<{ data?: TvdbSearchRawItem[] }>(response, 'TVDB');
+    return normalizeTvdbSearchResults(Array.isArray(payload?.data) ? payload.data : []);
+  };
+
+  try {
+    return await runSearch(token);
+  } catch (err) {
+    if (err instanceof ProviderUpstreamError && err.status === 401) {
+      token = await getTvdbBearerToken(req.apiKey, req.pin, true);
+      return await runSearch(token);
+    }
+    throw err;
+  }
 }

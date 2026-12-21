@@ -1,4 +1,4 @@
-import { ArrowLeftRight, Check, Database, Search, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeftRight, Check, Database, Download, Search, X } from 'lucide-react';
 import type {
   EpisodeSource,
   EpisodeSyncMode,
@@ -32,6 +32,11 @@ interface EpisodeControlsProps {
   hasImdbId: boolean;
   tvdbSeasonType: TvdbSeasonType;
   onTvdbSeasonTypeChange: (seasonType: TvdbSeasonType) => void;
+  onlyDiffs: boolean;
+  onToggleOnlyDiffs: () => void;
+  diffRowsCount: number;
+  canExportCsv: boolean;
+  onExportCsv: () => void;
 }
 
 const SYNC_OPTIONS: Array<{ value: EpisodeSyncMode; label: string; title: string }> = [
@@ -73,6 +78,11 @@ export function EpisodeControls({
   hasImdbId,
   tvdbSeasonType,
   onTvdbSeasonTypeChange,
+  onlyDiffs,
+  onToggleOnlyDiffs,
+  diffRowsCount,
+  canExportCsv,
+  onExportCsv,
 }: EpisodeControlsProps) {
   const tmdbSelected = selectedSources.includes('tmdb');
   const tvdbSelected = selectedSources.includes('tvdb');
@@ -291,6 +301,35 @@ export function EpisodeControls({
             </option>
           ))}
         </select>
+
+        {isComparisonMode && (
+          <button
+            type="button"
+            onClick={onToggleOnlyDiffs}
+            aria-pressed={onlyDiffs}
+            title="Afficher uniquement les lignes présentant une différence entre providers"
+            className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
+              onlyDiffs
+                ? 'bg-amber-500/15 border-amber-400/70 text-amber-300'
+                : 'bg-[#141418] border-[#2c2c38] text-[#c7c9d8] hover:bg-[#1e1e26]'
+            }`}
+          >
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Écarts ({diffRowsCount})</span>
+          </button>
+        )}
+
+        {canExportCsv && (
+          <button
+            type="button"
+            onClick={onExportCsv}
+            title="Exporter la vue actuelle en fichier CSV"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-[#2c2c38] bg-[#141418] hover:bg-[#1e1e26] text-[#c7c9d8] hover:text-[#e6e7ef] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>CSV</span>
+          </button>
+        )}
 
         <div className="inline-flex items-center gap-1.5">
           <button

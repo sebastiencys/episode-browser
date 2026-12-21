@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   formatTmdbHttpError,
+  parseJsonOrThrow,
   parseRetryAfterMs,
   searchTmdbShows,
   TmdbApiError,
@@ -85,4 +86,47 @@ test('searchTmdbShows throws TmdbApiError with 429 message after exhausting retr
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('parseJsonOrThrow returns detailed French errors for empty, HTML, and plain-text responses', async () => {
+  await assert.rejects(
+    () => parseJsonOrThrow(new Response('', { status: 502, statusText: 'Bad Gateway' }), 'TVDB', { isProxyRoute: true }),
+    /Réponse vide de TVDB \(HTTP 502 Bad Gateway\)/i
+  );
+
+  await assert.rejects(
+    () =>
+      parseJsonOrThrow(
+        new Response('<!doctype html><html><body>App</body></html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        }),
+        'TVDB',
+        { isProxyRoute: true }
+      ),
+    /Route proxy TVDB introuvable.*page HTML/i
+  );
+
+  await assert.rejects(
+    () =>
+      parseJsonOrThrow(
+        new Response('A server error has occurred\nFUNCTION_INVOCATION_FAILED', {
+          status: 500,
+          headers: { 'Content-Type': 'text/plain' },
+        }),
+        'TVDB',
+        { isProxyRoute: true }
+      ),
+    /HTTP 500.*text\/plain.*FUNCTION_INVOCATION_FAILED/i
+  );
+
+  const ok = await parseJsonOrThrow<{ ok: boolean }>(
+    new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }),
+    'TVDB',
+    { isProxyRoute: true }
+  );
+  assert.deepEqual(ok, { ok: true });
 });

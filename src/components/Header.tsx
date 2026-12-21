@@ -1,13 +1,15 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   ArrowLeftRight,
   Check,
   Clapperboard,
   Database,
+  Download,
   Globe,
   RotateCcw,
   SlidersHorizontal,
+  Upload,
   X,
 } from 'lucide-react';
 import type {
@@ -61,6 +63,8 @@ interface HeaderProps {
     tvdbPin: string;
     omdbApiKey: string;
   }) => void;
+  onExportBackup: () => void;
+  onImportBackup: (rawJson: string) => { ok: boolean; message: string };
   serverSourcesStatus: ServerSourcesStatus;
   showSourceSettings: boolean;
   onToggleSourceSettings: (open: boolean) => void;
@@ -82,6 +86,8 @@ export function Header({
   nameSyncConfig,
   onChangeNameSyncConfig,
   onSaveAllKeys,
+  onExportBackup,
+  onImportBackup,
   serverSourcesStatus,
   showSourceSettings,
   onToggleSourceSettings,
@@ -94,6 +100,10 @@ export function Header({
   const [draftPrimaryLang, setDraftPrimaryLang] = useState(primaryLanguage);
   const [draftSecondaryLang, setDraftSecondaryLang] = useState(secondaryLanguage);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [backupFeedback, setBackupFeedback] = useState<{ ok: boolean; message: string } | null>(
+    null
+  );
+  const importInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setDraftTmdbKey(apiKey);
@@ -701,6 +711,60 @@ export function Header({
                 </button>
               </div>
             </form>
+
+            <div className="pt-3 border-t border-[#21212b] flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[11px] text-[#8e90a6]">
+                Sauvegarde locale (réglages, épingles, historique et IDs manuels — sans les clés API).
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onExportBackup();
+                    setBackupFeedback({ ok: true, message: 'Sauvegarde JSON téléchargée.' });
+                    window.setTimeout(() => setBackupFeedback(null), 2500);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[#2c2c38] bg-[#141418] hover:bg-[#1e1e26] text-[11px] font-medium text-[#c7c9d8] hover:text-[#e6e7ef] transition-colors cursor-pointer"
+                >
+                  <Download className="w-3 h-3" aria-hidden="true" />
+                  <span>Exporter JSON</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => importInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[#2c2c38] bg-[#141418] hover:bg-[#1e1e26] text-[11px] font-medium text-[#c7c9d8] hover:text-[#e6e7ef] transition-colors cursor-pointer"
+                >
+                  <Upload className="w-3 h-3" aria-hidden="true" />
+                  <span>Importer JSON</span>
+                </button>
+                <input
+                  ref={importInputRef}
+                  type="file"
+                  accept="application/json,.json"
+                  className="hidden"
+                  onChange={e => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    void file.text().then(text => {
+                      const res = onImportBackup(text);
+                      setBackupFeedback(res);
+                      window.setTimeout(() => setBackupFeedback(null), 3500);
+                    });
+                  }}
+                />
+              </div>
+              {backupFeedback && (
+                <p
+                  role="status"
+                  className={`w-full text-[11px] ${
+                    backupFeedback.ok ? 'text-[#90cea1]' : 'text-amber-300'
+                  }`}
+                >
+                  {backupFeedback.message}
+                </p>
+              )}
+            </div>
           </section>
         )}
       </div>

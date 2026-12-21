@@ -235,6 +235,63 @@ function sleep(ms: number): Promise<void> {
   });
 }
 
+function extractErrorSnippet(rawText: string, maxLength = 180): string {
+  const cleaned = rawText
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  return cleaned.length > maxLength ? `${cleaned.slice(0, maxLength - 3)}...` : cleaned;
+}
+
+export async function parseJsonOrThrow<T>(
+  response: Response,
+  serviceLabel: string,
+  options?: { isProxyRoute?: boolean }
+): Promise<T> {
+  const rawText = await response.text();
+  const contentTypeRaw = response.headers.get('content-type') || '';
+  const contentType = contentTypeRaw.split(';')[0].trim().toLowerCase();
+  const trimmed = rawText.trim();
+  const statusLabel = `HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`;
+
+  if (!trimmed) {
+    throw new Error(`Réponse vide de ${serviceLabel} (${statusLabel}).`);
+  }
+
+  try {
+    return JSON.parse(trimmed) as T;
+  } catch {
+    const looksLikeHtml =
+      contentType === 'text/html' || /^<!doctype\s+html|^<html\b/i.test(trimmed);
+    const snippet = extractErrorSnippet(trimmed);
+
+    if (looksLikeHtml && options?.isProxyRoute) {
+      if (response.status === 200) {
+        throw new Error(
+          `Route proxy ${serviceLabel} introuvable (${statusLabel}, page HTML reçue à la place du JSON — vérifiez le déploiement des fonctions serveur /api/*).`
+        );
+      }
+      if (response.status === 404) {
+        throw new Error(
+          `Route proxy ${serviceLabel} introuvable (${statusLabel}, réponse HTML — vérifiez que /api/* est bien déployé).`
+        );
+      }
+      throw new Error(
+        `Erreur serveur ${serviceLabel} (${statusLabel}, réponse HTML au lieu de JSON${snippet ? ` : ${snippet}` : ''}).`
+      );
+    }
+
+    const typePart = contentType ? `, ${contentType}` : '';
+    const detailPart = snippet ? ` : ${snippet}` : '.';
+    throw new Error(
+      `Réponse invalide (non-JSON) de ${serviceLabel} (${statusLabel}${typePart})${detailPart}`
+    );
+  }
+}
+
 async function tmdbFetch<T>(
   path: string,
   apiKey: string,
@@ -270,7 +327,7 @@ async function tmdbFetch<T>(
     }
 
     if (response.ok) {
-      return response.json() as Promise<T>;
+      return parseJsonOrThrow<T>(response, 'TMDB', { isProxyRoute: useServerProxy });
     }
 
     if (response.status === 429) {
@@ -292,12 +349,16 @@ async function tmdbFetch<T>(
     let serverErrorMessage = '';
     if (useServerProxy) {
       try {
-        const body = (await response.json()) as { error?: string };
+        const body = await parseJsonOrThrow<{ error?: string }>(response, 'TMDB', {
+          isProxyRoute: true,
+        });
         if (typeof body?.error === 'string' && body.error.trim()) {
           serverErrorMessage = body.error.trim();
         }
-      } catch {
-        // Fall back to standard French status message
+      } catch (parseErr) {
+        if (parseErr instanceof Error && parseErr.message) {
+          serverErrorMessage = parseErr.message;
+        }
       }
     }
 
@@ -492,15 +553,32 @@ export async function fetchTmdbShowWithEpisodes(
 }
 
 export async function fetchServerSourcesStatus(): Promise<ServerSourcesStatus> {
-  const response = await fetch('/api/sources/status');
-  if (!response.ok) {
-    return {
-      tmdbConfiguredOnServer: false,
-      tvdbConfiguredOnServer: false,
-      omdbConfiguredOnServer: false,
-    };
+  const fallback: ServerSourcesStatus = {
+    tmdbConfiguredOnServer: false,
+    tvdbConfiguredOnServer: false,
+    omdbConfiguredOnServer: false,
+  };
+  let response: Response;
+  try {
+    response = await fetch('/api/sources/status');
+  } catch {
+    return fallback;
   }
-  return response.json() as Promise<ServerSourcesStatus>;
+  if (!response.ok) {
+    return fallback;
+  }
+  try {
+    const parsed = await parseJsonOrThrow<Partial<ServerSourcesStatus>>(response, 'serveur', {
+      isProxyRoute: true,
+    });
+    return {
+      tmdbConfiguredOnServer: Boolean(parsed.tmdbConfiguredOnServer),
+      tvdbConfiguredOnServer: Boolean(parsed.tvdbConfiguredOnServer),
+      omdbConfiguredOnServer: Boolean(parsed.omdbConfiguredOnServer),
+    };
+  } catch {
+    return fallback;
+  }
 }
 
 export async function fetchTvdbEpisodesViaProxy(params: {
@@ -522,14 +600,14 @@ export async function fetchTvdbEpisodesViaProxy(params: {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
   });
-  const data = (await response.json()) as {
+  const data = await parseJsonOrThrow<{
     episodes?: RawEpisode[];
     sourceUrl?: string;
     seasonType?: TvdbSeasonType;
     language?: TitleLanguage;
     secondaryLanguage?: TitleLanguage;
     error?: string;
-  };
+  }>(response, 'TVDB', { isProxyRoute: true });
   if (!response.ok) {
     throw new Error(data.error || `Erreur serveur TVDB (${response.status})`);
   }
@@ -552,12 +630,12 @@ export async function fetchImdbEpisodesViaProxy(params: {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
   });
-  const data = (await response.json()) as {
+  const data = await parseJsonOrThrow<{
     episodes?: RawEpisode[];
     sourceUrl?: string;
     language?: TitleLanguage;
     error?: string;
-  };
+  }>(response, 'IMDb/OMDb', { isProxyRoute: true });
   if (!response.ok) {
     throw new Error(data.error || `Erreur serveur IMDb/OMDb (${response.status})`);
   }
@@ -567,4 +645,32 @@ export async function fetchImdbEpisodesViaProxy(params: {
       data.sourceUrl || `https://www.imdb.com/title/${encodeURIComponent(params.imdbId)}/episodes/`,
     language: data.language || 'en-US',
   };
+}
+
+export interface TvdbSearchSuggestion {
+  tvdbId: number;
+  name: string;
+  year: string;
+  imdbId?: string;
+  url: string;
+}
+
+export async function searchTvdbViaProxy(params: {
+  query: string;
+  apiKey?: string;
+  pin?: string;
+}): Promise<TvdbSearchSuggestion[]> {
+  const response = await fetch('/api/search/tvdb', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = await parseJsonOrThrow<{
+    results?: TvdbSearchSuggestion[];
+    error?: string;
+  }>(response, 'TVDB', { isProxyRoute: true });
+  if (!response.ok) {
+    throw new Error(data.error || `Erreur serveur TVDB (${response.status})`);
+  }
+  return Array.isArray(data.results) ? data.results : [];
 }

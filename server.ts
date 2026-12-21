@@ -9,8 +9,10 @@ import {
   ProviderValidationError,
   fetchImdbEpisodesViaOmdb,
   fetchTvdbEpisodesForShow,
+  searchTvdbSeries,
   validateImdbRequest,
   validateTvdbRequest,
+  validateTvdbSearchRequest,
 } from './server/sourceProviders.ts';
 import {
   fetchTmdbViaProxyServer,
@@ -73,6 +75,9 @@ async function startServer() {
       });
     } catch (err) {
       if (err instanceof ProviderValidationError || err instanceof ProviderUpstreamError) {
+        if (err instanceof ProviderUpstreamError && err.retryAfter) {
+          res.setHeader('Retry-After', err.retryAfter);
+        }
         res.status(err.status).json({ error: err.message });
         return;
       }
@@ -94,11 +99,35 @@ async function startServer() {
       });
     } catch (err) {
       if (err instanceof ProviderValidationError || err instanceof ProviderUpstreamError) {
+        if (err instanceof ProviderUpstreamError && err.retryAfter) {
+          res.setHeader('Retry-After', err.retryAfter);
+        }
         res.status(err.status).json({ error: err.message });
         return;
       }
       console.error('IMDb/OMDb proxy error:', err instanceof Error ? err.message : 'Unknown error');
       res.status(502).json({ error: 'Impossible de récupérer les épisodes IMDb via OMDb.' });
+    }
+  });
+
+  app.post('/api/search/tvdb', async (req: Request, res: Response) => {
+    try {
+      const validated = validateTvdbSearchRequest(req.body, {
+        TVDB_API_KEY: process.env.TVDB_API_KEY,
+        TVDB_PIN: process.env.TVDB_PIN,
+      });
+      const results = await searchTvdbSeries(validated);
+      res.json({ results });
+    } catch (err) {
+      if (err instanceof ProviderValidationError || err instanceof ProviderUpstreamError) {
+        if (err instanceof ProviderUpstreamError && err.retryAfter) {
+          res.setHeader('Retry-After', err.retryAfter);
+        }
+        res.status(err.status).json({ error: err.message });
+        return;
+      }
+      console.error('TVDB search error:', err instanceof Error ? err.message : 'Unknown error');
+      res.status(502).json({ error: 'Impossible de rechercher sur TheTVDB.' });
     }
   });
 

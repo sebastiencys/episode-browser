@@ -1,12 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ProviderUpstreamError,
   ProviderValidationError,
   normalizeOmdbSeasonEpisodes,
   normalizeTvdbEpisodes,
   normalizeTvdbImageUrl,
+  normalizeTvdbSearchResults,
+  parseUpstreamRetryAfterMs,
+  readUpstreamJson,
   validateImdbRequest,
   validateTvdbRequest,
+  validateTvdbSearchRequest,
 } from './sourceProviders.ts';
 
 test('validateTvdbRequest validates tvdbId, seasonType allowlist, primaryLang/secondaryLang, and env fallback', () => {
@@ -189,3 +194,108 @@ test('normalizeOmdbSeasonEpisodes maps ratings, dates, and IMDb episode URLs cle
   assert.equal(eps[1].rating, 9.9);
   assert.equal(eps[1].externalUrl, 'https://www.imdb.com/title/tt2301455/');
 });
+
+test('parseUpstreamRetryAfterMs parses seconds, HTTP dates, and clamps bounds', () => {
+  assert.equal(parseUpstreamRetryAfterMs('2', 1000), 2000);
+  assert.equal(parseUpstreamRetryAfterMs('0', 1000), 250);
+  assert.equal(parseUpstreamRetryAfterMs('30', 1000), 5000);
+  const futureDate = new Date(1_000_000 + 3000).toUTCString();
+  assert.equal(parseUpstreamRetryAfterMs(futureDate, 1000, 1_000_000), 3000);
+  assert.equal(parseUpstreamRetryAfterMs('invalid', 1500), 1500);
+  assert.equal(parseUpstreamRetryAfterMs(null, 1500), 1500);
+});
+
+test('validateTvdbSearchRequest validates query and key fallback', () => {
+  const valid = validateTvdbSearchRequest(
+    { query: '13h15 le dimanche' },
+    { TVDB_API_KEY: 'srv-tvdb', TVDB_PIN: '9999' }
+  );
+  assert.equal(valid.query, '13h15 le dimanche');
+  assert.equal(valid.apiKey, 'srv-tvdb');
+  assert.equal(valid.pin, '9999');
+
+  assert.throws(
+    () => validateTvdbSearchRequest({ query: '   ', apiKey: 'k' }, {}),
+    ProviderValidationError
+  );
+  assert.throws(
+    () => validateTvdbSearchRequest({ query: 'a'.repeat(121), apiKey: 'k' }, {}),
+    ProviderValidationError
+  );
+  assert.throws(
+    () => validateTvdbSearchRequest({ query: 'test' }, {}),
+    ProviderValidationError
+  );
+});
+
+test('normalizeTvdbSearchResults deduplicates, prefers French names, and extracts IMDb IDs', () => {
+  const results = normalizeTvdbSearchResults([
+    {
+      id: 'series-81189',
+      name: 'Breaking Bad',
+      translations: { fra: 'Breaking Bad', eng: 'Breaking Bad' },
+      first_air_time: '2008-01-20',
+      remote_ids: [{ id: 'TT0903747', sourceName: 'IMDB' }],
+    },
+    {
+      tvdb_id: '81189',
+      name: 'Duplicate',
+    },
+    {
+      tvdb_id: '444444',
+      name: 'Sunday Magazine',
+      translations: { fra: '13h15 le dimanche' },
+      year: 2007,
+      remote_ids: [{ id: 'invalid' }],
+    },
+    {
+      id: 'bad-id',
+      name: 'Ignored',
+    },
+  ]);
+
+  assert.equal(results.length, 2);
+  assert.deepEqual(results[0], {
+    tvdbId: 81189,
+    name: 'Breaking Bad',
+    year: '2008',
+    imdbId: 'tt0903747',
+    url: 'https://www.thetvdb.com/dereferrer/series/81189',
+  });
+  assert.deepEqual(results[1], {
+    tvdbId: 444444,
+    name: '13h15 le dimanche',
+    year: '2007',
+    imdbId: undefined,
+    url: 'https://www.thetvdb.com/dereferrer/series/444444',
+  });
+});
+
+test('readUpstreamJson throws descriptive ProviderUpstreamError on empty or HTML responses', async () => {
+  await assert.rejects(
+    () => readUpstreamJson(new Response('', { status: 200 }), 'TVDB'),
+    (err: unknown) => {
+      assert.ok(err instanceof ProviderUpstreamError);
+      assert.equal(err.status, 502);
+      assert.match(err.message, /Réponse vide de TVDB/i);
+      return true;
+    }
+  );
+
+  await assert.rejects(
+    () =>
+      readUpstreamJson(
+        new Response('<html><body>Bad Gateway</body></html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html' },
+        }),
+        'OMDb'
+      ),
+    (err: unknown) => {
+      assert.ok(err instanceof ProviderUpstreamError);
+      assert.match(err.message, /non-JSON.*OMDb.*text\/html.*Bad Gateway/i);
+      return true;
+    }
+  );
+});
+

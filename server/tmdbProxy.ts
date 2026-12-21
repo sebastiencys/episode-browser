@@ -2,7 +2,11 @@ import {
   DEFAULT_PRIMARY_LANGUAGE,
   normalizeLocaleCode,
 } from '../src/utils/localeLanguages.ts';
-import { ProviderUpstreamError, ProviderValidationError } from './sourceProviders.ts';
+import {
+  ProviderUpstreamError,
+  ProviderValidationError,
+  readUpstreamJson,
+} from './sourceProviders.ts';
 
 const TMDB_BASE = 'https://api.themoviedb.org/3';
 const UPSTREAM_TIMEOUT_MS = 12_000;
@@ -110,6 +114,6 @@ export async function fetchTmdbViaProxyServer(
     );
   }
 
-  const data = await response.json();
+  const data = await readUpstreamJson<unknown>(response, 'TMDB');
   return { status: 200, data };
 }

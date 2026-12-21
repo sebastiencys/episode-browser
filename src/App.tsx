@@ -35,6 +35,12 @@ import {
   sanitizeDefaultSources,
   sanitizeDefaultSyncMode,
 } from './utils/appDefaults';
+import {
+  buildAppBackupPayload,
+  buildComparisonCsv,
+  parseAppBackupPayload,
+  triggerTextDownload,
+} from './utils/dataExport';
 import { filterEpisodes, normalizeGenres } from './utils/episodeSearch';
 import {
   alignEpisodesAcrossSources,
@@ -54,6 +60,11 @@ import {
   sanitizeManualExternalIdsMap,
 } from './utils/externalIdOverrides';
 import { parseTmdbInput } from './utils/tmdbInputParser';
+import {
+  buildAppUrlSearch,
+  parseAppUrlState,
+  type ParsedAppUrlState,
+} from './utils/urlState';
 
 const STORAGE_KEY = 'tmdb_api_key';
 const TVDB_KEY_STORAGE_KEY = 'tvdb_api_key';
@@ -232,7 +243,9 @@ export default function App() {
     tvdbConfiguredOnServer: false,
     omdbConfiguredOnServer: false,
   });
+  const [serverStatusChecked, setServerStatusChecked] = useState(false);
   const hasTmdbAccess = Boolean(apiKey.trim() || serverSourcesStatus.tmdbConfiguredOnServer);
+  const hasTvdbAccess = Boolean(tvdbApiKey.trim() || serverSourcesStatus.tvdbConfiguredOnServer);
   const [showSourceSettings, setShowSourceSettings] = useState(false);
 
   const [errorMsg, setErrorMsg] = useState('');
@@ -244,7 +257,13 @@ export default function App() {
 
   const [activeShow, setActiveShow] = useState<TmdbShowDetails | null>(null);
   const activeShowIdRef = useRef<number | null>(null);
-  const pendingAutoLoadRef = useRef<TmdbShowDetails | null>(null);
+  const pendingAutoLoadRef = useRef<{
+    show: TmdbShowDetails;
+    sources: EpisodeSource[];
+    tvdbSeasonType: TvdbSeasonType;
+  } | null>(null);
+  const initialUrlHandledRef = useRef(false);
+  const skipNextHistoryPushRef = useRef(false);
   const [tmdbEpisodes, setTmdbEpisodes] = useState<ClassifiedEpisode[]>([]);
   const [sourceCache, setSourceCache] = useState<Record<string, ClassifiedEpisode[]>>({});
   const [sourceLanguageCache, setSourceLanguageCache] = useState<Record<string, TitleLanguage>>({});
@@ -261,12 +280,14 @@ export default function App() {
 
   const [epQuery, setEpQuery] = useState('');
   const [selectedSeason, setSelectedSeason] = useState('all');
+  const [onlyDiffs, setOnlyDiffs] = useState(false);
   const [collapseEpoch, setCollapseEpoch] = useState(0);
 
   useEffect(() => {
     fetchServerSourcesStatus()
       .then(status => setServerSourcesStatus(status))
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setServerStatusChecked(true));
   }, []);
 
   const addRecentSearch = useCallback(
@@ -320,7 +341,11 @@ export default function App() {
   );
 
   const openLoadedBundle = useCallback(
-    (show: TmdbShowDetails, rawEpisodes: RawEpisode[]) => {
+    (
+      show: TmdbShowDetails,
+      rawEpisodes: RawEpisode[],
+      urlOverrides?: Partial<ParsedAppUrlState>
+    ) => {
       const resolvedLang: TitleLanguage = show.language || primaryLanguage;
       const showWithLang: TmdbShowDetails = { ...show, language: resolvedLang };
       const episodesWithLang = rawEpisodes.map(ep => ({
@@ -332,31 +357,64 @@ export default function App() {
         showWithLang.external_ids,
         manualExternalIds[String(showWithLang.id)]
       );
+      const nextSources = urlOverrides?.sources?.length ? urlOverrides.sources : defaultSources;
+      const nextSyncMode = urlOverrides?.syncMode ?? defaultSyncMode;
+      const nextOrder = urlOverrides?.tvdbSeasonType ?? 'default';
+      const nextSeason = urlOverrides?.season ?? 'all';
+      const nextOnlyDiffs = urlOverrides?.onlyDiffs ?? false;
+
       addRecentShow(showWithLang);
       activeShowIdRef.current = showWithLang.id;
-      pendingAutoLoadRef.current = { ...showWithLang, external_ids: mergedExternalIds };
+      pendingAutoLoadRef.current = {
+        show: { ...showWithLang, external_ids: mergedExternalIds },
+        sources: nextSources,
+        tvdbSeasonType: nextOrder,
+      };
       setActiveShow(showWithLang);
       setTmdbEpisodes(classified);
       setSourceCache({});
       setSourceLanguageCache({});
       setSourceSecondaryLanguageCache({});
-      setSelectedSources(defaultSources);
-      setSyncMode(defaultSyncMode);
-      setTvdbSeasonType('default');
+      setSelectedSources(nextSources);
+      setSyncMode(nextSyncMode);
+      setTvdbSeasonType(nextOrder);
       setSourceErrors({});
       setSourceLoading({});
       setEpQuery('');
-      setSelectedSeason('all');
+      setSelectedSeason(nextSeason);
+      setOnlyDiffs(nextOnlyDiffs);
       setSearchResults([]);
       setMovieFallbackResults([]);
       setHasSearched(false);
       setErrorMsg('');
+
+      if (typeof window !== 'undefined') {
+        const nextSearch = buildAppUrlSearch({
+          tvId: showWithLang.id,
+          sources: nextSources,
+          syncMode: nextSyncMode,
+          tvdbSeasonType: nextOrder,
+          season: nextSeason,
+          onlyDiffs: nextOnlyDiffs,
+        });
+        const targetUrl = `${window.location.pathname}${nextSearch}`;
+        if (skipNextHistoryPushRef.current) {
+          skipNextHistoryPushRef.current = false;
+          window.history.replaceState({ tvId: showWithLang.id }, '', targetUrl);
+        } else if (window.location.search !== nextSearch) {
+          window.history.pushState({ tvId: showWithLang.id }, '', targetUrl);
+        }
+      }
     },
     [addRecentShow, defaultSources, defaultSyncMode, manualExternalIds, primaryLanguage]
   );
 
   const handleLoadShowById = useCallback(
-    async (id: number, previewShow?: TmdbShowSummary) => {
+    async (
+      id: number,
+      previewShow?: TmdbShowSummary,
+      options?: { urlOverrides?: Partial<ParsedAppUrlState>; fromHistory?: boolean }
+    ) => {
       setErrorMsg('');
 
       if (!hasTmdbAccess) {
@@ -369,6 +427,10 @@ export default function App() {
         addRecentShow(previewShow);
       }
 
+      if (options?.fromHistory) {
+        skipNextHistoryPushRef.current = true;
+      }
+
       setIsLoadingShow(true);
       try {
         const { show, episodes } = await fetchTmdbShowWithEpisodes(
@@ -377,8 +439,9 @@ export default function App() {
           primaryLanguage,
           secondaryLanguage
         );
-        openLoadedBundle(show, episodes);
+        openLoadedBundle(show, episodes, options?.urlOverrides);
       } catch (err) {
+        skipNextHistoryPushRef.current = false;
         const message = err instanceof Error ? err.message : 'Erreur lors du chargement TMDB';
         setErrorMsg(message);
       } finally {
@@ -454,26 +517,33 @@ export default function App() {
     [apiKey, hasTmdbAccess, addRecentSearch, handleLoadShowById, primaryLanguage]
   );
 
-  const handleGoBack = useCallback(() => {
-    activeShowIdRef.current = null;
-    pendingAutoLoadRef.current = null;
-    setActiveShow(null);
-    setTmdbEpisodes([]);
-    setSourceCache({});
-    setSourceLanguageCache({});
-    setSourceSecondaryLanguageCache({});
-    setSelectedSources(defaultSources);
-    setSyncMode(defaultSyncMode);
-    setSourceErrors({});
-    setSourceLoading({});
-    setSearchResults([]);
-    setMovieFallbackResults([]);
-    setSearchQuery('');
-    setHasSearched(false);
-    setEpQuery('');
-    setSelectedSeason('all');
-    setErrorMsg('');
-  }, [defaultSources, defaultSyncMode]);
+  const handleGoBack = useCallback(
+    (fromHistory = false) => {
+      activeShowIdRef.current = null;
+      pendingAutoLoadRef.current = null;
+      setActiveShow(null);
+      setTmdbEpisodes([]);
+      setSourceCache({});
+      setSourceLanguageCache({});
+      setSourceSecondaryLanguageCache({});
+      setSelectedSources(defaultSources);
+      setSyncMode(defaultSyncMode);
+      setSourceErrors({});
+      setSourceLoading({});
+      setSearchResults([]);
+      setMovieFallbackResults([]);
+      setSearchQuery('');
+      setHasSearched(false);
+      setEpQuery('');
+      setSelectedSeason('all');
+      setOnlyDiffs(false);
+      setErrorMsg('');
+      if (!fromHistory && typeof window !== 'undefined' && window.location.search) {
+        window.history.pushState({}, '', window.location.pathname);
+      }
+    },
+    [defaultSources, defaultSyncMode]
+  );
 
   const activeManualOverride = useMemo(
     () => (activeShow ? manualExternalIds[String(activeShow.id)] || null : null),
@@ -671,15 +741,74 @@ export default function App() {
   );
 
   useEffect(() => {
-    const show = pendingAutoLoadRef.current;
-    if (!show || !activeShow || activeShow.id !== show.id) return;
+    const pending = pendingAutoLoadRef.current;
+    if (!pending || !activeShow || activeShow.id !== pending.show.id) return;
     pendingAutoLoadRef.current = null;
-    for (const src of defaultSources) {
+    for (const src of pending.sources) {
       if (src !== 'tmdb') {
-        void loadExternalSource(src, 'default', { force: true, showOverride: show });
+        void loadExternalSource(src, pending.tvdbSeasonType, {
+          force: true,
+          showOverride: pending.show,
+        });
       }
     }
-  }, [activeShow, defaultSources, loadExternalSource]);
+  }, [activeShow, loadExternalSource]);
+
+  // Open show from initial shareable URL (?tv=...) once server status is checked
+  useEffect(() => {
+    if (!serverStatusChecked || initialUrlHandledRef.current || typeof window === 'undefined') {
+      return;
+    }
+    initialUrlHandledRef.current = true;
+    const parsed = parseAppUrlState(window.location.search);
+    if (!parsed.tvId) return;
+    void handleLoadShowById(parsed.tvId, undefined, { urlOverrides: parsed, fromHistory: true });
+  }, [handleLoadShowById, serverStatusChecked]);
+
+  // Keep URL query params synced with active comparison view
+  useEffect(() => {
+    if (!activeShow || typeof window === 'undefined') return;
+    const nextSearch = buildAppUrlSearch({
+      tvId: activeShow.id,
+      sources: selectedSources,
+      syncMode,
+      tvdbSeasonType,
+      season: selectedSeason,
+      onlyDiffs,
+    });
+    if (window.location.search !== nextSearch) {
+      window.history.replaceState(
+        { tvId: activeShow.id },
+        '',
+        `${window.location.pathname}${nextSearch}`
+      );
+    }
+  }, [activeShow, onlyDiffs, selectedSeason, selectedSources, syncMode, tvdbSeasonType]);
+
+  // Handle browser Back/Forward navigation
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPopState = () => {
+      const parsed = parseAppUrlState(window.location.search);
+      if (!parsed.tvId) {
+        if (activeShowIdRef.current !== null) {
+          handleGoBack(true);
+        }
+        return;
+      }
+      if (parsed.tvId !== activeShowIdRef.current) {
+        void handleLoadShowById(parsed.tvId, undefined, { urlOverrides: parsed, fromHistory: true });
+        return;
+      }
+      if (parsed.sources) setSelectedSources(parsed.sources);
+      if (parsed.syncMode) setSyncMode(parsed.syncMode);
+      if (parsed.tvdbSeasonType) setTvdbSeasonType(parsed.tvdbSeasonType);
+      setSelectedSeason(parsed.season ?? 'all');
+      setOnlyDiffs(parsed.onlyDiffs ?? false);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [handleGoBack, handleLoadShowById]);
 
   const reloadTmdbInPlace = useCallback(
     async (showId: number, key: string, nextPrimaryLang: string, nextSecondaryLang: string) => {
@@ -1008,6 +1137,146 @@ export default function App() {
     ]
   );
 
+  const displayedComparisonGroups = useMemo(() => {
+    if (!onlyDiffs) return comparisonResult.groupedBySeason;
+    return comparisonResult.groupedBySeason
+      .map(group => ({
+        ...group,
+        rows: group.rows.filter(row => row.diffs.hasAnyDiff),
+      }))
+      .filter(group => group.rows.length > 0);
+  }, [comparisonResult.groupedBySeason, onlyDiffs]);
+
+  const displayedComparisonRowCount = useMemo(
+    () => displayedComparisonGroups.reduce((sum, g) => sum + g.rows.length, 0),
+    [displayedComparisonGroups]
+  );
+
+  const shareUrl = useMemo(() => {
+    if (!activeShow || typeof window === 'undefined') return '';
+    const search = buildAppUrlSearch({
+      tvId: activeShow.id,
+      sources: selectedSources,
+      syncMode,
+      tvdbSeasonType,
+      season: selectedSeason,
+      onlyDiffs,
+    });
+    return `${window.location.origin}${window.location.pathname}${search}`;
+  }, [activeShow, onlyDiffs, selectedSeason, selectedSources, syncMode, tvdbSeasonType]);
+
+  const handleExportBackup = useCallback(() => {
+    const payload = buildAppBackupPayload({
+      primaryLanguage,
+      secondaryLanguage,
+      seasonsCollapsedPreference,
+      defaultSources,
+      defaultSyncMode,
+      nameSyncConfig,
+      pinnedShows,
+      pinnedGenres,
+      recentSearches,
+      recentShows,
+      manualExternalIds,
+    });
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    triggerTextDownload(
+      `episode-browser-backup-${dateStamp}.json`,
+      JSON.stringify(payload, null, 2),
+      'application/json;charset=utf-8'
+    );
+  }, [
+    defaultSources,
+    defaultSyncMode,
+    manualExternalIds,
+    nameSyncConfig,
+    pinnedGenres,
+    pinnedShows,
+    primaryLanguage,
+    recentSearches,
+    recentShows,
+    seasonsCollapsedPreference,
+    secondaryLanguage,
+  ]);
+
+  const handleImportBackup = useCallback(
+    (rawJson: string): { ok: boolean; message: string } => {
+      const { payload, error } = parseAppBackupPayload(rawJson);
+      if (error || !payload) {
+        return { ok: false, message: error || 'Import impossible.' };
+      }
+      if (payload.primaryLanguage !== undefined) setPrimaryLanguage(payload.primaryLanguage);
+      if (payload.secondaryLanguage !== undefined) setSecondaryLanguage(payload.secondaryLanguage);
+      if (payload.seasonsCollapsedPreference !== undefined) {
+        setSeasonsCollapsedPreference(payload.seasonsCollapsedPreference);
+      }
+      if (payload.defaultSources !== undefined) setDefaultSources(payload.defaultSources);
+      if (payload.defaultSyncMode !== undefined) setDefaultSyncMode(payload.defaultSyncMode);
+      if (payload.nameSyncConfig !== undefined) setNameSyncConfig(payload.nameSyncConfig);
+      if (payload.pinnedShows !== undefined) setPinnedShows(payload.pinnedShows);
+      if (payload.pinnedGenres !== undefined) setPinnedGenres(payload.pinnedGenres);
+      if (payload.recentSearches !== undefined) setRecentSearches(payload.recentSearches);
+      if (payload.recentShows !== undefined) setRecentShows(payload.recentShows);
+      if (payload.manualExternalIds !== undefined) {
+        setManualExternalIds(payload.manualExternalIds);
+      }
+      return { ok: true, message: 'Sauvegarde importée avec succès.' };
+    },
+    [
+      setDefaultSources,
+      setDefaultSyncMode,
+      setManualExternalIds,
+      setNameSyncConfig,
+      setPinnedGenres,
+      setPinnedShows,
+      setPrimaryLanguage,
+      setRecentSearches,
+      setRecentShows,
+      setSeasonsCollapsedPreference,
+      setSecondaryLanguage,
+    ]
+  );
+
+  const handleExportCsv = useCallback(() => {
+    if (!activeShow) return;
+    const safeName = (activeShow.name || `show-${activeShow.id}`)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    const groupsToExport = isSingleMode
+      ? singleFilterResult.groupedBySeason.map(group => ({
+          season: group.season,
+          rows: group.episodes.map(ep => ({
+            key: `${group.season}:${ep.e}`,
+            sortSeason: ep.s,
+            sortEpisode: ep.e,
+            cells: { [primarySource]: ep },
+            diffs: {
+              hasMissing: false,
+              hasNumberMismatch: false,
+              hasTitleMismatch: false,
+              hasDateMismatch: false,
+              hasFinaleMismatch: false,
+              hasAnyDiff: false,
+            },
+          })),
+        }))
+      : displayedComparisonGroups;
+    const csv = `\uFEFF${buildComparisonCsv(selectedSources, groupsToExport)}`;
+    triggerTextDownload(
+      `${safeName || `show-${activeShow.id}`}-episodes.csv`,
+      csv,
+      'text/csv;charset=utf-8'
+    );
+  }, [
+    activeShow,
+    displayedComparisonGroups,
+    isSingleMode,
+    primarySource,
+    selectedSources,
+    singleFilterResult.groupedBySeason,
+  ]);
+
   const headerEpisodeCount = useMemo(() => {
     if (isSingleMode) return singleSourceEpisodes.length;
     if (selectedSources.includes('tmdb')) return episodesBySource.tmdb?.length ?? 0;
@@ -1030,26 +1299,29 @@ export default function App() {
     }
 
     const totalRows = comparisonResult.allRowsCount;
-    const shownRows = comparisonResult.filteredRows.length;
+    const shownRows = displayedComparisonRowCount;
     const diffCount = comparisonResult.diffRowsCount;
-    const baseLabel = epQuery.trim()
-      ? `${shownRows} ligne${shownRows !== 1 ? 's' : ''} sur ${comparisonResult.seasonScopedCount}`
-      : selectedSeason === 'all'
-        ? `${totalRows} ligne${totalRows !== 1 ? 's' : ''} alignée${totalRows !== 1 ? 's' : ''}`
-        : `${shownRows} ligne${shownRows !== 1 ? 's' : ''} (Saison ${selectedSeason})`;
+    const baseLabel = onlyDiffs
+      ? `${shownRows} écart${shownRows !== 1 ? 's' : ''} affiché${shownRows !== 1 ? 's' : ''}`
+      : epQuery.trim()
+        ? `${shownRows} ligne${shownRows !== 1 ? 's' : ''} sur ${comparisonResult.seasonScopedCount}`
+        : selectedSeason === 'all'
+          ? `${totalRows} ligne${totalRows !== 1 ? 's' : ''} alignée${totalRows !== 1 ? 's' : ''}`
+          : `${shownRows} ligne${shownRows !== 1 ? 's' : ''} (Saison ${selectedSeason})`;
 
-    if (loadedSources.length >= 2 && diffCount > 0) {
+    if (!onlyDiffs && loadedSources.length >= 2 && diffCount > 0) {
       return `${baseLabel} · ${diffCount} écart${diffCount > 1 ? 's' : ''}`;
     }
     return baseLabel;
   }, [
     comparisonResult.allRowsCount,
     comparisonResult.diffRowsCount,
-    comparisonResult.filteredRows.length,
     comparisonResult.seasonScopedCount,
+    displayedComparisonRowCount,
     epQuery,
     isSingleMode,
     loadedSources.length,
+    onlyDiffs,
     primarySource,
     selectedSeason,
     singleFilterResult.filtered.length,
@@ -1086,10 +1358,12 @@ export default function App() {
         nameSyncConfig={nameSyncConfig}
         onChangeNameSyncConfig={next => setNameSyncConfig(sanitizeNameSyncConfig(next))}
         onSaveAllKeys={handleSaveAllKeys}
+        onExportBackup={handleExportBackup}
+        onImportBackup={handleImportBackup}
         serverSourcesStatus={serverSourcesStatus}
         showSourceSettings={showSourceSettings}
         onToggleSourceSettings={setShowSourceSettings}
-        onGoHome={handleGoBack}
+        onGoHome={() => handleGoBack()}
       />
 
       <main className={`${mainContainerWidthClass} mx-auto px-4 sm:px-6 py-6 space-y-5 transition-[max-width]`}>
@@ -1195,12 +1469,16 @@ export default function App() {
               tmdbExternalIds={activeShow.external_ids}
               manualOverride={activeManualOverride}
               onSaveManualExternalIds={handleSaveManualExternalIds}
+              hasTvdbAccess={hasTvdbAccess}
+              tvdbApiKey={tvdbApiKey}
+              tvdbPin={tvdbPin}
+              shareUrl={shareUrl}
               totalEpisodes={headerEpisodeCount}
               selectedSources={selectedSources}
               sourceLanguages={sourceLanguages}
               sourceSecondaryLanguages={sourceSecondaryLanguages}
               tvdbSeasonType={tvdbSeasonType}
-              onBack={handleGoBack}
+              onBack={() => handleGoBack()}
             />
 
             <EpisodeControls
@@ -1235,6 +1513,15 @@ export default function App() {
                   void loadExternalSource('tvdb', nextOrder);
                 }
               }}
+              onlyDiffs={onlyDiffs}
+              onToggleOnlyDiffs={() => setOnlyDiffs(prev => !prev)}
+              diffRowsCount={comparisonResult.diffRowsCount}
+              canExportCsv={
+                isSingleMode
+                  ? singleFilterResult.filtered.length > 0
+                  : displayedComparisonRowCount > 0
+              }
+              onExportCsv={handleExportCsv}
             />
 
             {isSingleMode ? (
@@ -1268,14 +1555,14 @@ export default function App() {
                 imdbId={effectiveExternalIds?.imdb_id}
                 tvdbSeasonType={tvdbSeasonType}
                 syncMode={syncMode}
-                groupedBySeason={comparisonResult.groupedBySeason}
+                groupedBySeason={displayedComparisonGroups}
                 episodesCountBySource={episodesCountBySource}
                 sourceLanguages={sourceLanguages}
                 sourceSecondaryLanguages={sourceSecondaryLanguages}
                 sourceLoading={sourceLoading}
                 sourceErrors={sourceErrors}
                 query={epQuery}
-                forceExpandAll={epQuery.trim() !== '' || selectedSeason !== 'all'}
+                forceExpandAll={epQuery.trim() !== '' || selectedSeason !== 'all' || onlyDiffs}
                 seasonsCollapsedPreference={seasonsCollapsedPreference}
                 collapseEpoch={collapseEpoch}
                 onRemoveSource={handleRemoveSource}
@@ -1295,6 +1582,7 @@ export default function App() {
                 onResetFilters={() => {
                   setEpQuery('');
                   setSelectedSeason('all');
+                  setOnlyDiffs(false);
                 }}
               />
             )}
