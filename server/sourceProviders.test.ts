@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   ProviderUpstreamError,
   ProviderValidationError,
+  normalizeOmdbSearchResults,
   normalizeOmdbSeasonEpisodes,
   normalizeTvdbEpisodes,
   normalizeTvdbImageUrl,
@@ -10,6 +11,7 @@ import {
   parseUpstreamRetryAfterMs,
   readUpstreamJson,
   validateImdbRequest,
+  validateImdbSearchRequest,
   validateTvdbRequest,
   validateTvdbSearchRequest,
 } from './sourceProviders.ts';
@@ -297,5 +299,51 @@ test('readUpstreamJson throws descriptive ProviderUpstreamError on empty or HTML
       return true;
     }
   );
+});
+
+test('validateImdbSearchRequest validates query and OMDb key fallback', () => {
+  const valid = validateImdbSearchRequest(
+    { query: 'Breaking Bad' },
+    { OMDB_API_KEY: 'srv-omdb' }
+  );
+  assert.equal(valid.query, 'Breaking Bad');
+  assert.equal(valid.apiKey, 'srv-omdb');
+
+  assert.throws(
+    () => validateImdbSearchRequest({ query: '   ', apiKey: 'k' }, {}),
+    ProviderValidationError
+  );
+  assert.throws(
+    () => validateImdbSearchRequest({ query: 'a'.repeat(121), apiKey: 'k' }, {}),
+    ProviderValidationError
+  );
+  assert.throws(
+    () => validateImdbSearchRequest({ query: 'Breaking Bad' }, {}),
+    ProviderValidationError
+  );
+});
+
+test('normalizeOmdbSearchResults deduplicates, validates tt IDs, and extracts start year', () => {
+  const results = normalizeOmdbSearchResults([
+    { Title: 'Breaking Bad', Year: '2008–2013', imdbID: 'TT0903747', Type: 'series' },
+    { Title: 'Duplicate', Year: '2008', imdbID: 'tt0903747', Type: 'series' },
+    { Title: 'Invalid ID', Year: '2020', imdbID: '0903747', Type: 'series' },
+    { Title: 'The Wire', Year: '2002–2008', imdbID: 'tt0306414', Type: 'series' },
+  ]);
+
+  assert.deepEqual(results, [
+    {
+      imdbId: 'tt0903747',
+      name: 'Breaking Bad',
+      year: '2008',
+      url: 'https://www.imdb.com/title/tt0903747/',
+    },
+    {
+      imdbId: 'tt0306414',
+      name: 'The Wire',
+      year: '2002',
+      url: 'https://www.imdb.com/title/tt0306414/',
+    },
+  ]);
 });
 

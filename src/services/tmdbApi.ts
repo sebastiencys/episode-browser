@@ -674,3 +674,29 @@ export async function searchTvdbViaProxy(params: {
   }
   return Array.isArray(data.results) ? data.results : [];
 }
+
+export interface ImdbSearchSuggestion {
+  imdbId: string;
+  name: string;
+  year: string;
+  url: string;
+}
+
+export async function searchImdbViaProxy(params: {
+  query: string;
+  apiKey?: string;
+}): Promise<ImdbSearchSuggestion[]> {
+  const response = await fetch('/api/search/imdb', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = await parseJsonOrThrow<{
+    results?: ImdbSearchSuggestion[];
+    error?: string;
+  }>(response, 'IMDb/OMDb', { isProxyRoute: true });
+  if (!response.ok) {
+    throw new Error(data.error || `Erreur serveur IMDb/OMDb (${response.status})`);
+  }
+  return Array.isArray(data.results) ? data.results : [];
+}

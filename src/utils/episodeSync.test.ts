@@ -503,6 +503,43 @@ test('alignEpisodesAcrossSources aligns double episodes containing numéro 1 / n
   assert.equal(s5e28.cells.tvdb?.code, 'S05E28');
 });
 
+test('alignEpisodesAcrossSources matches Émission N° 07/08/09 with Émission 7/8/9 [07] and blocks mismatched numbers', () => {
+  const tmdb = [
+    { ...makeEp(2, 1, 'Émission N° 07 : Du Samedi 11 novembre 2023', '2023-11-11'), secondaryTitle: 'Episode 1' },
+    { ...makeEp(2, 2, 'Émission N° 08 : Du Samedi 18 novembre 2023', '2023-11-18'), secondaryTitle: 'Episode 2' },
+    { ...makeEp(2, 3, 'Émission N° 09 : Du Samedi 25 novembre 2023', '2023-12-02'), secondaryTitle: 'Episode 3' },
+    makeEp(2, 4, 'Émission N° 10 : Du Samedi 2 décembre 2023', '2023-12-09'),
+  ];
+  const tvdb = [
+    makeEp(2, 1, 'Émission 7', '2023-11-11'),
+    makeEp(2, 2, 'Émission 8', '2023-11-18'),
+    makeEp(2, 3, 'Émission 9 [07]', '2023-11-25'),
+    makeEp(2, 4, 'Émission 11 [10]', '2023-12-09'),
+  ];
+
+  const result = alignEpisodesAcrossSources({
+    sources: ['tmdb', 'tvdb'],
+    episodesBySource: { tmdb, tvdb },
+    loadedSources: ['tmdb', 'tvdb'],
+    syncMode: 'name',
+    query: '',
+    season: 'all',
+  });
+
+  const s2e01 = result.filteredRows.find(r => r.cells.tmdb?.code === 'S02E01');
+  assert.equal(s2e01?.cells.tvdb?.title, 'Émission 7');
+
+  const s2e02 = result.filteredRows.find(r => r.cells.tmdb?.code === 'S02E02');
+  assert.equal(s2e02?.cells.tvdb?.title, 'Émission 8');
+
+  const s2e03 = result.filteredRows.find(r => r.cells.tmdb?.code === 'S02E03');
+  assert.equal(s2e03?.cells.tvdb?.title, 'Émission 9 [07]');
+
+  // Émission N° 10 must NOT falsely match Émission 11 even though [10] appears in TVDB title
+  const s2e04 = result.filteredRows.find(r => r.cells.tmdb?.code === 'S02E04');
+  assert.equal(s2e04?.cells.tvdb, null);
+});
+
 
 
 

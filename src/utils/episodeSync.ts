@@ -71,27 +71,31 @@ export function normalizeEpisodeTitle(title?: string | null): string {
     .trim();
 }
 
+function normalizeNumericToken(token: string): string {
+  return /^\d+$/.test(token) ? token.replace(/^0+(?=\d)/, '') : token;
+}
+
 function extractTitleDigitList(normTitle: string): string[] {
-  return normTitle.match(/\d+/g) || [];
+  return (normTitle.match(/\d+/g) || []).map(normalizeNumericToken);
 }
 
 function tokenizeTitle(normTitle: string): string[] {
   if (!normTitle) return [];
-  return normTitle.split(/\s+/).filter(Boolean);
+  return normTitle.split(/\s+/).filter(Boolean).map(normalizeNumericToken);
 }
 
 const PART_MARKER_PREFIX_RE =
-  /\b(?:part|partie|pt|ep|episode|chap|chapter|chapitre|act|acte|vol|volume|saison|season|tome)\s*(\d+)\b/g;
+  /\b(?:part|partie|pt|ep|episode|chap|chapter|chapitre|act|acte|vol|volume|saison|season|tome|emission)(?:\s+(?:n|no|num|numero))?\s*(\d+)\b/g;
 const PART_MARKER_SUFFIX_RE =
-  /\b(\d+)(?:er|re|ere|eme|e|st|nd|rd|th)\s+(?:part|partie|pt|ep|episode|chap|chapter|chapitre|act|acte|vol|volume|saison|season|tome)\b/g;
+  /\b(\d+)(?:er|re|ere|eme|e|st|nd|rd|th)\s+(?:part|partie|pt|ep|episode|chap|chapter|chapitre|act|acte|vol|volume|saison|season|tome|emission)\b/g;
 
 function extractPartNumbers(normTitle: string): string[] {
   const nums: string[] = [];
   for (const match of normTitle.matchAll(PART_MARKER_PREFIX_RE)) {
-    nums.push(match[1]);
+    nums.push(normalizeNumericToken(match[1]));
   }
   for (const match of normTitle.matchAll(PART_MARKER_SUFFIX_RE)) {
-    nums.push(match[1]);
+    nums.push(normalizeNumericToken(match[1]));
   }
   return nums;
 }
@@ -132,7 +136,7 @@ function hasConflictingDigits(aNorm: string, bNorm: string): boolean {
 
 const STOPWORDS = new Set([
   // French articles, prepositions, conjunctions, pronouns, common auxiliaries
-  'le', 'la', 'les', 'un', 'une', 'des', 'de', 'du', 'd', 'l',
+  'le', 'la', 'les', 'un', 'une', 'des', 'de', 'du', 'd', 'l', 'n',
   'et', 'ou', 'mais', 'donc', 'or', 'ni', 'car',
   'a', 'au', 'aux', 'en', 'dans', 'sur', 'sous', 'pour', 'par', 'avec', 'sans', 'chez', 'vers',
   'ce', 'cet', 'cette', 'ces', 'son', 'sa', 'ses', 'mon', 'ma', 'mes', 'ton', 'ta', 'tes',

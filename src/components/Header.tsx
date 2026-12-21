@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   AlertCircle,
   ArrowLeftRight,
@@ -69,6 +69,8 @@ interface HeaderProps {
   showSourceSettings: boolean;
   onToggleSourceSettings: (open: boolean) => void;
   onGoHome: () => void;
+  headerSearch?: ReactNode;
+  containerWidthClass?: string;
 }
 
 export function Header({
@@ -92,6 +94,8 @@ export function Header({
   showSourceSettings,
   onToggleSourceSettings,
   onGoHome,
+  headerSearch,
+  containerWidthClass = 'max-w-6xl',
 }: HeaderProps) {
   const [draftTmdbKey, setDraftTmdbKey] = useState(apiKey);
   const [draftTvdbKey, setDraftTvdbKey] = useState(tvdbApiKey);
@@ -218,26 +222,34 @@ export function Header({
 
   return (
     <header className="bg-[#141418] border-b border-[#272732] px-4 sm:px-6 py-4">
-      <div className="max-w-6xl mx-auto flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-4">
+      <div className={`${containerWidthClass} mx-auto flex flex-col gap-3 transition-[max-width]`}>
+        <div
+          className={
+            headerSearch
+              ? 'flex flex-wrap md:flex-nowrap items-center justify-between gap-3 md:gap-4'
+              : 'flex items-center justify-between gap-4'
+          }
+        >
           <button
             type="button"
             onClick={onGoHome}
-            className="inline-flex items-center gap-2.5 text-left font-display text-lg font-semibold tracking-tight text-[#01b4e4] hover:text-[#40ccf2] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="order-1 inline-flex items-center gap-2.5 text-left font-display text-lg font-semibold tracking-tight text-[#01b4e4] hover:text-[#40ccf2] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Clapperboard className="w-5 h-5 shrink-0" aria-hidden="true" />
             <span>TMDB Episode Browser</span>
           </button>
 
+          {headerSearch && (
+            <div className="order-3 w-full md:order-2 md:flex-1 md:max-w-xl">
+              {headerSearch}
+            </div>
+          )}
+
           <button
             type="button"
             onClick={() => onToggleSourceSettings(!showSourceSettings)}
             aria-expanded={showSourceSettings}
-            className={`inline-flex items-center justify-center gap-1.5 border text-xs font-semibold px-3 py-2 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              showSourceSettings
-                ? 'bg-[#1a1a22] border-[#01b4e4] text-[#5cd4f4]'
-                : 'bg-[#18181f] hover:bg-[#22222c] border-[#2c2c38] text-[#c7c9d8]'
-            }`}
+            className="order-2 md:order-3 inline-flex items-center justify-center gap-1.5 border text-xs font-semibold px-3 py-2 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer bg-[#18181f] hover:bg-[#22222c] border-[#2c2c38] text-[#c7c9d8] aria-expanded:bg-[#1a1a22] aria-expanded:border-[#01b4e4] aria-expanded:text-[#5cd4f4]"
           >
             <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span>Paramètres</span>

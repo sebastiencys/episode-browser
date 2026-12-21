@@ -10,7 +10,7 @@ Explorateur et comparateur d'épisodes de séries TV permettant d'afficher côte
 - Liens partageables et historique de navigation (`?tv=<id>&sources=...&sync=...&order=...&season=...&diffs=1`).
 - Synchronisation par **numérotation**, **nom** (seuil et bonus configurables, passe de rattrapage `2×`) ou **date**.
 - Langue principale et langue secondaire configurables par code BCP-47.
-- Modification / ajout manuel des identifiants **TVDB** et **IMDb** par série (mémorisés dans `localStorage`), avec raccourcis de recherche pré-remplis et suggestion automatique via l'API TVDB.
+- Modification / ajout manuel des identifiants **TVDB** et **IMDb** par série (mémorisés dans `localStorage`), avec raccourcis de recherche pré-remplis et suggestion automatique via les API **TVDB** et **OMDb / IMDb**.
 - Détection des finales de mi-saison, de saison et de série.
 - Gestion automatique des erreurs HTTP `429` (`Retry-After` avec nouvelles tentatives) sur **TMDB**, **TVDB** et **OMDb**, avec messages d'erreur détaillés.
 - Export / import de sauvegarde **JSON** (préférences, séries/genres épinglés, historique et IDs manuels, sans jamais inclure les clés API) et export **CSV** de la vue courante.
@@ -45,7 +45,7 @@ Si ces variables ne sont pas renseignées côté serveur, chaque utilisateur peu
 | `TMDB_API_KEY` | Clé API TMDB (v3) utilisée par la route proxy `/api/tmdb` (repli automatique si l'utilisateur n'a pas saisi sa propre clé). |
 | `TVDB_API_KEY` | Clé API TheTVDB v4 utilisée par les routes proxy `/api/episodes/tvdb` et `/api/search/tvdb`. |
 | `TVDB_PIN` | Code PIN d'abonné TheTVDB (si requis par votre clé). |
-| `OMDB_API_KEY` | Clé API OMDb utilisée pour récupérer les épisodes IMDb via `/api/episodes/imdb`. |
+| `OMDB_API_KEY` | Clé API OMDb utilisée pour récupérer les épisodes IMDb via `/api/episodes/imdb` et rechercher via `/api/search/imdb`. |
 
 > Ces clés restent strictement côté serveur (ne jamais les préfixer par `VITE_`). Sur un hébergement purement statique (sans exécution de `server.ts` ni des fonctions `api/`), les utilisateurs doivent saisir leurs clés dans **Paramètres**.
 
@@ -68,7 +68,7 @@ Le bouton **Réinitialiser** des seuils et bonus de synchronisation par nom dans
 
 ## Déploiement sur Vercel
 
-- Le projet inclut les fonctions serverless `api/` (`/api/sources/status`, `/api/tmdb`, `/api/episodes/tvdb`, `/api/episodes/imdb`, `/api/search/tvdb`) et le fichier `vercel.json` (redirection SPA excluant `/api/*`).
+- Le projet inclut les fonctions serverless `api/` (`/api/sources/status`, `/api/tmdb`, `/api/episodes/tvdb`, `/api/episodes/imdb`, `/api/search/tvdb`, `/api/search/imdb`) et le fichier `vercel.json` (redirection SPA excluant `/api/*`).
 - Commande d'installation : `npm install`
 - Commande de build : `npm run build`
 - Pensez à redéployer après toute modification d'une variable `VITE_DEFAULT_*`, car Vite les injecte au moment du build.

@@ -5,6 +5,7 @@ import { EpisodeList } from './components/EpisodeList';
 import { Header } from './components/Header';
 import { HistoryPanels } from './components/HistoryPanels';
 import { ShowHeaderCard } from './components/ShowHeaderCard';
+import { ShowSearchBar } from './components/ShowSearchBar';
 import { ShowSearchView } from './components/ShowSearchView';
 import { useLocalStorageState } from './hooks/useLocalStorageState';
 import {
@@ -246,6 +247,7 @@ export default function App() {
   const [serverStatusChecked, setServerStatusChecked] = useState(false);
   const hasTmdbAccess = Boolean(apiKey.trim() || serverSourcesStatus.tmdbConfiguredOnServer);
   const hasTvdbAccess = Boolean(tvdbApiKey.trim() || serverSourcesStatus.tvdbConfiguredOnServer);
+  const hasImdbAccess = Boolean(omdbApiKey.trim() || serverSourcesStatus.omdbConfiguredOnServer);
   const [showSourceSettings, setShowSourceSettings] = useState(false);
 
   const [errorMsg, setErrorMsg] = useState('');
@@ -500,6 +502,9 @@ export default function App() {
           await handleLoadShowById(results[0].id, results[0]);
           return;
         }
+        activeShowIdRef.current = null;
+        pendingAutoLoadRef.current = null;
+        setActiveShow(null);
         setSearchResults(results);
         if (results.length === 0) {
           const movies = await searchTmdbMovies(q, apiKey, primaryLanguage).catch(() => []);
@@ -507,6 +512,9 @@ export default function App() {
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Erreur lors de la recherche TMDB';
+        activeShowIdRef.current = null;
+        pendingAutoLoadRef.current = null;
+        setActiveShow(null);
         setErrorMsg(message);
         setSearchResults([]);
         setMovieFallbackResults([]);
@@ -1364,6 +1372,40 @@ export default function App() {
         showSourceSettings={showSourceSettings}
         onToggleSourceSettings={setShowSourceSettings}
         onGoHome={() => handleGoBack()}
+        containerWidthClass={mainContainerWidthClass}
+        headerSearch={
+          activeShow ? (
+            <ShowSearchBar
+              compact
+              query={searchQuery}
+              onQueryChange={val => {
+                setSearchQuery(val);
+                if (!val.trim()) {
+                  setHasSearched(false);
+                  setSearchResults([]);
+                  setMovieFallbackResults([]);
+                }
+              }}
+              onSearch={rawQuery => {
+                void handleRunSearch(rawQuery);
+              }}
+              isSearching={isSearching}
+              onSelectShow={show => {
+                setSearchQuery('');
+                void handleLoadShowById(show.id, show);
+              }}
+              onSelectShowById={id => {
+                setSearchQuery('');
+                void handleLoadShowById(id);
+              }}
+              apiKey={apiKey}
+              tmdbConfiguredOnServer={serverSourcesStatus.tmdbConfiguredOnServer}
+              primaryLanguage={primaryLanguage}
+              recentShows={recentShows}
+              recentSearches={recentSearches}
+            />
+          ) : undefined
+        }
       />
 
       <main className={`${mainContainerWidthClass} mx-auto px-4 sm:px-6 py-6 space-y-5 transition-[max-width]`}>
@@ -1472,6 +1514,8 @@ export default function App() {
               hasTvdbAccess={hasTvdbAccess}
               tvdbApiKey={tvdbApiKey}
               tvdbPin={tvdbPin}
+              hasImdbAccess={hasImdbAccess}
+              omdbApiKey={omdbApiKey}
               shareUrl={shareUrl}
               totalEpisodes={headerEpisodeCount}
               selectedSources={selectedSources}

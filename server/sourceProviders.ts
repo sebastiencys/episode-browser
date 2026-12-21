@@ -704,11 +704,19 @@ export async function fetchTvdbEpisodesForShow(req: ValidatedTvdbRequest): Promi
   };
 }
 
+interface OmdbSearchRawItem {
+  Title?: string;
+  Year?: string;
+  imdbID?: string;
+  Type?: string;
+}
+
 interface OmdbResponsePayload {
   Response?: string;
   Error?: string;
   totalSeasons?: string;
   Episodes?: OmdbSeasonEpisodeRecord[];
+  Search?: OmdbSearchRawItem[];
 }
 
 async function fetchOmdbJson(params: Record<string, string>): Promise<OmdbResponsePayload> {
@@ -949,6 +957,88 @@ export async function searchTvdbSeries(
     if (err instanceof ProviderUpstreamError && err.status === 401) {
       token = await getTvdbBearerToken(req.apiKey, req.pin, true);
       return await runSearch(token);
+    }
+    throw err;
+  }
+}
+
+export interface ValidatedImdbSearchRequest {
+  query: string;
+  apiKey: string;
+}
+
+export interface ImdbSearchSuggestion {
+  imdbId: string;
+  name: string;
+  year: string;
+  url: string;
+}
+
+export function validateImdbSearchRequest(
+  body: unknown,
+  env: { OMDB_API_KEY?: string }
+): ValidatedImdbSearchRequest {
+  const payload = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+  const query = typeof payload.query === 'string' ? payload.query.trim() : '';
+  if (!query || query.length > 120) {
+    throw new ProviderValidationError('Requête de recherche IMDb/OMDb invalide.');
+  }
+
+  const clientKey = typeof payload.apiKey === 'string' ? payload.apiKey.trim() : '';
+  const serverKey = (env.OMDB_API_KEY || '').trim();
+  const apiKey = clientKey || serverKey;
+  if (!apiKey) {
+    throw new ProviderValidationError(
+      'Clé API OMDb manquante pour rechercher sur IMDb. Renseignez-la dans « Paramètres » ou via OMDB_API_KEY sur le serveur.'
+    );
+  }
+  if (apiKey.length > 128) {
+    throw new ProviderValidationError('Clé API OMDb invalide.');
+  }
+
+  return { query, apiKey };
+}
+
+export function normalizeOmdbSearchResults(items: OmdbSearchRawItem[]): ImdbSearchSuggestion[] {
+  const suggestions: ImdbSearchSuggestion[] = [];
+  const seen = new Set<string>();
+
+  for (const item of items) {
+    const rawId = typeof item.imdbID === 'string' ? item.imdbID.trim().toLowerCase() : '';
+    if (!/^tt\d{6,10}$/.test(rawId) || seen.has(rawId)) continue;
+    seen.add(rawId);
+
+    const name = typeof item.Title === 'string' && item.Title.trim() ? item.Title.trim() : rawId;
+    const rawYear = typeof item.Year === 'string' ? item.Year.trim() : '';
+    const yearMatch = /^(\d{4})/.exec(rawYear);
+    const year = yearMatch ? yearMatch[1] : '';
+
+    suggestions.push({
+      imdbId: rawId,
+      name,
+      year,
+      url: `https://www.imdb.com/title/${encodeURIComponent(rawId)}/`,
+    });
+
+    if (suggestions.length >= 6) break;
+  }
+
+  return suggestions;
+}
+
+export async function searchImdbSeriesViaOmdb(
+  req: ValidatedImdbSearchRequest
+): Promise<ImdbSearchSuggestion[]> {
+  try {
+    const payload = await fetchOmdbJson({
+      s: req.query,
+      type: 'series',
+      apikey: req.apiKey,
+    });
+    return normalizeOmdbSearchResults(Array.isArray(payload.Search) ? payload.Search : []);
+  } catch (err) {
+    if (err instanceof ProviderUpstreamError && err.status === 404) {
+      return [];
     }
     throw err;
   }

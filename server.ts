@@ -9,8 +9,10 @@ import {
   ProviderValidationError,
   fetchImdbEpisodesViaOmdb,
   fetchTvdbEpisodesForShow,
+  searchImdbSeriesViaOmdb,
   searchTvdbSeries,
   validateImdbRequest,
+  validateImdbSearchRequest,
   validateTvdbRequest,
   validateTvdbSearchRequest,
 } from './server/sourceProviders.ts';
@@ -128,6 +130,26 @@ async function startServer() {
       }
       console.error('TVDB search error:', err instanceof Error ? err.message : 'Unknown error');
       res.status(502).json({ error: 'Impossible de rechercher sur TheTVDB.' });
+    }
+  });
+
+  app.post('/api/search/imdb', async (req: Request, res: Response) => {
+    try {
+      const validated = validateImdbSearchRequest(req.body, {
+        OMDB_API_KEY: process.env.OMDB_API_KEY,
+      });
+      const results = await searchImdbSeriesViaOmdb(validated);
+      res.json({ results });
+    } catch (err) {
+      if (err instanceof ProviderValidationError || err instanceof ProviderUpstreamError) {
+        if (err instanceof ProviderUpstreamError && err.retryAfter) {
+          res.setHeader('Retry-After', err.retryAfter);
+        }
+        res.status(err.status).json({ error: err.message });
+        return;
+      }
+      console.error('IMDb/OMDb search error:', err instanceof Error ? err.message : 'Unknown error');
+      res.status(502).json({ error: 'Impossible de rechercher sur IMDb via OMDb.' });
     }
   });
 

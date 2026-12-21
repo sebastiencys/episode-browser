@@ -15,7 +15,9 @@ import {
 import {
   POSTER_THUMB,
   buildShowExternalLinks,
+  searchImdbViaProxy,
   searchTvdbViaProxy,
+  type ImdbSearchSuggestion,
   type TvdbSearchSuggestion,
 } from '../services/tmdbApi';
 import type {
@@ -45,6 +47,8 @@ interface ShowHeaderCardProps {
   hasTvdbAccess?: boolean;
   tvdbApiKey?: string;
   tvdbPin?: string;
+  hasImdbAccess?: boolean;
+  omdbApiKey?: string;
   shareUrl?: string;
   totalEpisodes: number;
   selectedSources: EpisodeSource[];
@@ -69,6 +73,8 @@ export function ShowHeaderCard({
   hasTvdbAccess = false,
   tvdbApiKey,
   tvdbPin,
+  hasImdbAccess = false,
+  omdbApiKey,
   shareUrl,
   totalEpisodes,
   selectedSources,
@@ -87,6 +93,10 @@ export function ShowHeaderCard({
   const [isSearchingTvdb, setIsSearchingTvdb] = useState(false);
   const [tvdbSearchError, setTvdbSearchError] = useState('');
   const [hasSearchedTvdb, setHasSearchedTvdb] = useState(false);
+  const [imdbSuggestions, setImdbSuggestions] = useState<ImdbSearchSuggestion[]>([]);
+  const [isSearchingImdb, setIsSearchingImdb] = useState(false);
+  const [imdbSearchError, setImdbSearchError] = useState('');
+  const [hasSearchedImdb, setHasSearchedImdb] = useState(false);
 
   const hasManualOverride = Boolean(
     manualOverride?.tvdb_id !== undefined || manualOverride?.imdb_id !== undefined
@@ -101,6 +111,9 @@ export function ShowHeaderCard({
     setTvdbSuggestions([]);
     setTvdbSearchError('');
     setHasSearchedTvdb(false);
+    setImdbSuggestions([]);
+    setImdbSearchError('');
+    setHasSearchedImdb(false);
   }, [show.id]);
 
   const handleCopyShareLink = async () => {
@@ -135,6 +148,40 @@ export function ShowHeaderCard({
       );
     } finally {
       setIsSearchingTvdb(false);
+    }
+  };
+
+  const handleLookupImdb = async () => {
+    const primaryTitle = (show.name || '').trim();
+    const originalTitle = (show.original_name || '').trim();
+    const firstQuery = primaryTitle || originalTitle;
+    if (!firstQuery) return;
+    setIsSearchingImdb(true);
+    setImdbSearchError('');
+    setHasSearchedImdb(true);
+    try {
+      let results = await searchImdbViaProxy({
+        query: firstQuery,
+        apiKey: omdbApiKey || undefined,
+      });
+      if (
+        results.length === 0 &&
+        originalTitle &&
+        originalTitle.toLowerCase() !== firstQuery.toLowerCase()
+      ) {
+        results = await searchImdbViaProxy({
+          query: originalTitle,
+          apiKey: omdbApiKey || undefined,
+        });
+      }
+      setImdbSuggestions(results);
+    } catch (err) {
+      setImdbSuggestions([]);
+      setImdbSearchError(
+        err instanceof Error ? err.message : 'Recherche IMDb/OMDb impossible.'
+      );
+    } finally {
+      setIsSearchingImdb(false);
     }
   };
 
@@ -452,10 +499,25 @@ export function ShowHeaderCard({
                     <span>Suggérer via API TVDB</span>
                   </button>
                 )}
+                {hasImdbAccess && (
+                  <button
+                    type="button"
+                    disabled={isSearchingImdb}
+                    onClick={() => void handleLookupImdb()}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-amber-400/40 bg-[#231f16] hover:bg-[#2e281b] text-amber-300 font-medium transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    {isSearchingImdb ? (
+                      <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Search className="w-3 h-3" aria-hidden="true" />
+                    )}
+                    <span>Suggérer via API IMDb</span>
+                  </button>
+                )}
               </div>
 
               {tvdbSearchError && (
-                <p className="text-[11px] text-amber-300" role="alert">
+                <p className="text-[11px] text-amber-300 break-words" role="alert">
                   {tvdbSearchError}
                 </p>
               )}
@@ -469,7 +531,7 @@ export function ShowHeaderCard({
               {tvdbSuggestions.length > 0 && (
                 <div className="space-y-1 pt-1 border-t border-[#23232f]">
                   <div className="text-[11px] text-[#8e90a6]">
-                    Cliquez pour pré-remplir les identifiants :
+                    Suggestions TVDB (cliquez pour pré-remplir) :
                   </div>
                   <div className="flex flex-col gap-1 max-h-40 overflow-y-auto">
                     {tvdbSuggestions.map(s => (
@@ -490,6 +552,47 @@ export function ShowHeaderCard({
                         <span className="text-[11px] text-[#90cea1] shrink-0 tabular-nums">
                           TVDB {s.tvdbId}
                           {s.imdbId ? ` · ${s.imdbId}` : ''}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {imdbSearchError && (
+                <p className="text-[11px] text-amber-300 break-words" role="alert">
+                  {imdbSearchError}
+                </p>
+              )}
+
+              {hasSearchedImdb && !isSearchingImdb && !imdbSearchError && imdbSuggestions.length === 0 && (
+                <p className="text-[11px] text-[#8e90a6]">
+                  Aucune correspondance trouvée sur l&apos;API OMDb/IMDb pour « {title} ».
+                </p>
+              )}
+
+              {imdbSuggestions.length > 0 && (
+                <div className="space-y-1 pt-1 border-t border-[#23232f]">
+                  <div className="text-[11px] text-[#8e90a6]">
+                    Suggestions IMDb / OMDb (cliquez pour pré-remplir) :
+                  </div>
+                  <div className="flex flex-col gap-1 max-h-40 overflow-y-auto">
+                    {imdbSuggestions.map(s => (
+                      <button
+                        key={s.imdbId}
+                        type="button"
+                        onClick={() => {
+                          setImdbInput(s.imdbId);
+                          setIdsError('');
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-md bg-[#141418] hover:bg-[#1e222e] border border-[#272732] hover:border-amber-400/50 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                      >
+                        <span className="text-xs text-[#e6e7ef] truncate">
+                          {s.name}
+                          {s.year ? <span className="text-[#8e90a6]"> ({s.year})</span> : null}
+                        </span>
+                        <span className="text-[11px] text-amber-300 shrink-0 tabular-nums">
+                          {s.imdbId}
                         </span>
                       </button>
                     ))}
