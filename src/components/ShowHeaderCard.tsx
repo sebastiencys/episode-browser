@@ -287,9 +287,9 @@ export function ShowHeaderCard({
       sourceLanguages[source] || (source === 'imdb' ? 'en-US' : show.language || DEFAULT_PRIMARY_LANGUAGE);
     const secondary = source === 'imdb' ? undefined : sourceSecondaryLanguages[source];
     const langTag = formatProviderLanguageBadge(primary, secondary).fullText;
-    if (source === 'tvdb') return `TVDB (${TVDB_ORDER_LABELS[tvdbSeasonType]} · ${langTag})`;
-    if (source === 'imdb') return `IMDb (OMDb · ${langTag})`;
-    return `TMDB (${langTag})`;
+    if (source === 'tvdb') return `TVDB`;
+    if (source === 'imdb') return `OMDb (IMDb)`;
+    return `TMDB`;
   };
 
   const activeSourceLabel = selectedSources.map(formatSourceName).join(' + ');

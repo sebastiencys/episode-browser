@@ -102,7 +102,7 @@ const TVDB_SHORT_ORDER: Record<TvdbSeasonType, string> = {
 
 function getSourceTitle(source: EpisodeSource, tvdbSeasonType: TvdbSeasonType): string {
   if (source === 'tvdb') return `TVDB (${TVDB_SHORT_ORDER[tvdbSeasonType]})`;
-  if (source === 'imdb') return 'IMDb (OMDb)';
+  if (source === 'imdb') return 'OMDb (IMDb)';
   return 'TMDB';
 }
 

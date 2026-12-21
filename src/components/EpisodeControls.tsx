@@ -157,7 +157,7 @@ export function EpisodeControls({
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#8e90a6] mr-1 whitespace-nowrap">
             <Database className="w-3.5 h-3.5 text-[#01b4e4]" aria-hidden="true" />
-            <span>Providers (1 à 3) :</span>
+            <span>Providers :</span>
           </span>
 
           <div
@@ -243,7 +243,7 @@ export function EpisodeControls({
               }`}
             >
               {imdbSelected && <Check className="w-3 h-3 shrink-0" aria-hidden="true" />}
-              <span>IMDb (OMDb)</span>
+              <span>OMDb (IMDb)</span>
               {hasImdbId && (
                 <span aria-hidden="true" className="text-[12px] leading-none">
                   {imdbLangBadge.flagText}
@@ -502,10 +502,12 @@ export function EpisodeControls({
             Tout replier
           </button>
         </div>
+      </div>
 
+      <div className="flex justify-end w-full mt-1.5">
         <span
           id="ep-count"
-          className="text-xs text-[#8e90a6] whitespace-nowrap ml-auto tabular-nums"
+          className="text-xs text-[#8e90a6] whitespace-nowrap tabular-nums"
         >
           {countLabel}
         </span>

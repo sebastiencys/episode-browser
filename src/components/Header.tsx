@@ -236,7 +236,7 @@ export function Header({
             className="order-1 inline-flex items-center gap-2.5 text-left font-display text-lg font-semibold tracking-tight text-[#01b4e4] hover:text-[#40ccf2] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Clapperboard className="w-5 h-5 shrink-0" aria-hidden="true" />
-            <span>TMDB Episode Browser</span>
+            <span>Series Episode Browser</span>
           </button>
 
           {headerSearch && (
@@ -264,11 +264,8 @@ export function Header({
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h2 className="text-xs font-semibold text-[#f1f2f7] uppercase tracking-wider">
-                  Paramètres — Langues &amp; clés API
+                  Paramètres
                 </h2>
-                <p className="text-xs text-[#8e90a6] mt-0.5">
-                  Saisissez un code langue ISO (ex : fr-FR, en-US, de-DE, ja) pour la langue primaire et une langue secondaire optionnelle, puis configurez vos clés API.
-                </p>
               </div>
               <button
                 type="button"
@@ -283,16 +280,21 @@ export function Header({
             <div className="pb-3 border-b border-[#21212b] space-y-2.5">
               <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#e6e7ef]">
                 <Globe className="w-3.5 h-3.5 text-[#01b4e4]" aria-hidden="true" />
-                <span>Langues des titres — codes ISO (TMDB &amp; TVDB)</span>
+                <span>Langues des titres — codes ISO</span>
               </div>
 
+              <p className="text-[11px] text-[#777990]">
+                Saisissez un code langue ISO (ex : fr-FR, en-US, de-DE, ja) pour la langue primaire et une langue secondaire optionnelle.
+                Lorsqu&apos;une langue secondaire est validée, son titre s&apos;affiche entre parenthèses (ex : Le Choix (Cat&apos;s in the Bag...)). IMDb conserve sa langue d&apos;origine.
+              </p>
+              
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label
                     htmlFor="primary-language-input"
                     className="text-xs font-medium text-[#c7c9d8] block"
                   >
-                    Langue primaire (code ISO)
+                    Langue primaire
                   </label>
                   <div className="relative">
                     <input
@@ -427,9 +429,6 @@ export function Header({
                 </div>
               </div>
 
-              <p className="text-[11px] text-[#777990]">
-                Lorsqu&apos;une langue secondaire est validée, son titre s&apos;affiche entre parenthèses (ex : Le Choix (Cat&apos;s in the Bag...)). IMDb conserve sa langue d&apos;origine.
-              </p>
             </div>
 
             <div className="pb-3 border-b border-[#21212b] space-y-2.5">
@@ -441,7 +440,7 @@ export function Header({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <span className="text-xs font-medium text-[#c7c9d8] block">
-                    Providers chargés automatiquement (1 à 3)
+                    Providers chargés automatiquement
                   </span>
                   <div
                     className="inline-flex flex-wrap items-center gap-1.5"
@@ -450,7 +449,7 @@ export function Header({
                   >
                     {(['tmdb', 'tvdb', 'imdb'] as EpisodeSource[]).map(src => {
                       const active = defaultSources.includes(src);
-                      const label = src === 'tmdb' ? 'TMDB' : src === 'tvdb' ? 'TVDB' : 'IMDb (OMDb)';
+                      const label = src === 'tmdb' ? 'TMDB' : src === 'tvdb' ? 'TVDB' : 'OMDb (IMDb)';
                       const activeClasses =
                         src === 'tmdb'
                           ? 'bg-[#1a1c26] border-[#01b4e4] text-[#66d9f7]'
@@ -598,7 +597,7 @@ export function Header({
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <label htmlFor="name-sync-number-bonus" className="font-medium text-[#c7c9d8]">
-                      Bonus numérotation (SxxEyy)
+                      Bonus numérotation (SxxEyy) identique
                     </label>
                     <span className="font-semibold text-[#90cea1] tabular-nums">
                       +{Math.round(nameSyncConfig.sameNumberBonus * 100)} %
@@ -623,7 +622,7 @@ export function Header({
               </div>
 
               <p className="text-[11px] text-[#777990]">
-                En mode Nom, le score combiné (similarité du titre + bonus) doit atteindre ce seuil. S&apos;il reste des épisodes non appairés, une passe de secours double les bonus de date et de numérotation (au même seuil). Les conflits explicites (ex : Part 1 / Part 2) restent bloqués.
+                En mode Synchronisation par Nom, le score combiné (similarité du titre + bonus) doit atteindre ce seuil. S&apos;il reste des épisodes non appairés, une passe de secours double les bonus de date et de numérotation. Les conflits explicites (ex : Part 1 / Part 2) restent bloqués.
               </p>
             </div>
 
@@ -705,9 +704,6 @@ export function Header({
               </div>
 
               <div className="sm:col-span-2 lg:col-span-4 flex flex-wrap items-center justify-between gap-2 pt-1">
-                <span className="text-[11px] text-[#777990]">
-                  Les autres paramètres sont mémorisés automatiquement ; ce bouton enregistre uniquement les clés API dans votre navigateur.
-                </span>
                 <button
                   type="submit"
                   className="inline-flex items-center gap-1.5 bg-[#01b4e4]/20 hover:bg-[#01b4e4]/30 border border-[#01b4e4]/60 text-[#66d9f7] text-xs font-semibold px-3.5 py-1.5 rounded-lg transition-colors whitespace-nowrap cursor-pointer"

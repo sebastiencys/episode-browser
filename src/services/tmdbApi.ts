@@ -88,16 +88,6 @@ export function buildShowExternalLinks(
     },
   ];
 
-  const homepageUrl = sanitizeHttpUrl(show.homepage);
-  if (homepageUrl) {
-    links.push({
-      id: 'homepage',
-      label: 'Site officiel',
-      url: homepageUrl,
-      ariaLabel: `Ouvrir le site officiel de ${title}`,
-    });
-  }
-
   const ext = show.external_ids;
   if (!ext) {
     return links;
@@ -129,6 +119,16 @@ export function buildShowExternalLinks(
       label: 'Wikidata',
       url: `https://www.wikidata.org/wiki/${encodeURIComponent(wikidataId)}`,
       ariaLabel: `Voir ${title} sur Wikidata`,
+    });
+  }
+
+  const homepageUrl = sanitizeHttpUrl(show.homepage);
+  if (homepageUrl) {
+    links.push({
+      id: 'homepage',
+      label: 'Site officiel',
+      url: homepageUrl,
+      ariaLabel: `Ouvrir le site officiel de ${title}`,
     });
   }
 
