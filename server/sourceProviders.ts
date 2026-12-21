@@ -134,6 +134,7 @@ export interface ValidatedTvdbRequest {
   seasonType: TvdbSeasonType;
   primaryLang: string;
   secondaryLang: string;
+  includeSpecials?: boolean;
   apiKey: string;
   pin: string;
 }
@@ -212,6 +213,7 @@ export function validateTvdbRequest(
     seasonType: rawSeasonType as TvdbSeasonType,
     primaryLang,
     secondaryLang,
+    includeSpecials: payload.includeSpecials === true,
     apiKey,
     pin,
   };
@@ -295,7 +297,8 @@ export function normalizeTvdbImageUrl(raw?: string | null): string {
 
 function resolveTvdbSeasonEpisode(
   rec: TvdbRawEpisodeRecord,
-  seasonType: TvdbSeasonType
+  seasonType: TvdbSeasonType,
+  includeSpecials = false
 ): { season: number; episodeNumber: number } | null {
   const rawSeason = typeof rec.seasonNumber === 'number' ? rec.seasonNumber : 0;
   const rawNumber = typeof rec.number === 'number' ? rec.number : 0;
@@ -305,7 +308,8 @@ function resolveTvdbSeasonEpisode(
   const episodeNumber =
     seasonType === 'absolute' ? (absNumber > 0 ? absNumber : rawNumber) : rawNumber;
 
-  if (season <= 0 || episodeNumber <= 0) return null;
+  const minSeason = includeSpecials ? 0 : 1;
+  if (season < minSeason || episodeNumber <= 0) return null;
   return { season, episodeNumber };
 }
 
@@ -315,7 +319,8 @@ export function normalizeTvdbEpisodes(
   seasonType: TvdbSeasonType,
   language?: TitleLanguage,
   secondaryRecords?: TvdbRawEpisodeRecord[],
-  secondaryLanguage?: TitleLanguage
+  secondaryLanguage?: TitleLanguage,
+  includeSpecials = false
 ): RawEpisode[] {
   const normalized: RawEpisode[] = [];
   const secondaryById = new Map<number, string>();
@@ -328,7 +333,7 @@ export function normalizeTvdbEpisodes(
       if (typeof secRec.id === 'number' && Number.isInteger(secRec.id) && secRec.id > 0) {
         secondaryById.set(secRec.id, secTitle);
       }
-      const coords = resolveTvdbSeasonEpisode(secRec, seasonType);
+      const coords = resolveTvdbSeasonEpisode(secRec, seasonType, includeSpecials);
       if (coords) {
         secondaryByCode.set(`${coords.season}:${coords.episodeNumber}`, secTitle);
       }
@@ -342,7 +347,7 @@ export function normalizeTvdbEpisodes(
   );
 
   for (const rec of records) {
-    const coords = resolveTvdbSeasonEpisode(rec, seasonType);
+    const coords = resolveTvdbSeasonEpisode(rec, seasonType, includeSpecials);
     if (!coords) continue;
     const { season, episodeNumber } = coords;
 
@@ -691,7 +696,8 @@ export async function fetchTvdbEpisodesForShow(req: ValidatedTvdbRequest): Promi
     req.seasonType,
     loaded.language,
     loaded.secondaryRecords,
-    loaded.secondaryLanguage
+    loaded.secondaryLanguage,
+    Boolean(req.includeSpecials)
   );
 
   return {

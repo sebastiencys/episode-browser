@@ -27,6 +27,13 @@ test('validateTvdbRequest validates tvdbId, seasonType allowlist, primaryLang/se
   assert.equal(valid.secondaryLang, '');
   assert.equal(valid.apiKey, 'srv-key');
   assert.equal(valid.pin, '1234');
+  assert.equal(valid.includeSpecials, false);
+
+  const withSpecials = validateTvdbRequest(
+    { tvdbId: 81189, includeSpecials: true },
+    { TVDB_API_KEY: 'srv-key' }
+  );
+  assert.equal(withSpecials.includeSpecials, true);
 
   const validWithSecondary = validateTvdbRequest(
     {
@@ -136,6 +143,35 @@ test('normalizeTvdbEpisodes filters specials, sorts episodes, and builds safe TV
   assert.equal(eps[0].externalUrl, 'https://www.thetvdb.com/dereferrer/episode/201');
   assert.equal(eps[1].e, 2);
   assert.equal(eps[1].still, 'https://artworks.thetvdb.com/banners/ep2.jpg');
+
+  const withSpecialsEps = normalizeTvdbEpisodes(
+    [
+      {
+        id: 100,
+        seasonNumber: 0,
+        number: 1,
+        name: 'Special',
+        aired: '2008-01-01',
+      },
+      {
+        id: 201,
+        seasonNumber: 1,
+        number: 1,
+        name: 'Pilot',
+        aired: '2008-01-20',
+      },
+    ],
+    81189,
+    'default',
+    'fr-FR',
+    undefined,
+    undefined,
+    true
+  );
+  assert.equal(withSpecialsEps.length, 2);
+  assert.equal(withSpecialsEps[0].s, 0);
+  assert.equal(withSpecialsEps[0].e, 1);
+  assert.equal(withSpecialsEps[0].title, 'Special');
 
   const bilingualEps = normalizeTvdbEpisodes(
     [

@@ -439,7 +439,8 @@ export async function fetchTmdbShowWithEpisodes(
   id: number,
   apiKey: string,
   primaryLanguage: TitleLanguage = DEFAULT_PRIMARY_LANGUAGE,
-  secondaryLanguage: TitleLanguage = ''
+  secondaryLanguage: TitleLanguage = '',
+  includeSpecials = false
 ): Promise<{ show: TmdbShowDetails; episodes: RawEpisode[] }> {
   const primaryLocale = normalizeLocaleCode(primaryLanguage, DEFAULT_PRIMARY_LANGUAGE);
   const secondaryLocale = secondaryLanguage.trim()
@@ -473,7 +474,9 @@ export async function fetchTmdbShowWithEpisodes(
         ? secondaryShowName
         : undefined,
   };
-  const seasons = (show.seasons || []).filter(s => s.season_number > 0);
+  const seasons = (show.seasons || []).filter(s =>
+    includeSpecials ? s.season_number >= 0 : s.season_number > 0
+  );
 
   const [seasonPayloadsPrimary, seasonPayloadsSecondary] = await Promise.all([
     Promise.all(
@@ -586,6 +589,7 @@ export async function fetchTvdbEpisodesViaProxy(params: {
   seasonType: TvdbSeasonType;
   primaryLang?: string;
   secondaryLang?: string;
+  includeSpecials?: boolean;
   apiKey?: string;
   pin?: string;
 }): Promise<{

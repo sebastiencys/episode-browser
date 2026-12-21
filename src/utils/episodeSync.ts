@@ -22,11 +22,11 @@ function clampStep(val: unknown, min: number, max: number, fallback: number): nu
 export function sanitizeNameSyncConfig(raw?: Partial<NameSyncConfig> | null): NameSyncConfig {
   return {
     threshold: clampStep(raw?.threshold, 0.4, 0.95, DEFAULT_NAME_SYNC_CONFIG.threshold),
-    sameDateBonus: clampStep(raw?.sameDateBonus, 0, 0.4, DEFAULT_NAME_SYNC_CONFIG.sameDateBonus),
+    sameDateBonus: clampStep(raw?.sameDateBonus, 0, 1.0, DEFAULT_NAME_SYNC_CONFIG.sameDateBonus),
     sameNumberBonus: clampStep(
       raw?.sameNumberBonus,
       0,
-      0.4,
+      1.0,
       DEFAULT_NAME_SYNC_CONFIG.sameNumberBonus
     ),
   };
@@ -41,12 +41,64 @@ export interface EpisodeRowDiffs {
   hasAnyDiff: boolean;
 }
 
+export type DiffFilterKind = 'all' | 'missing' | 'number' | 'date' | 'finale' | 'title';
+
+export interface DiffBreakdownCounts {
+  any: number;
+  missing: number;
+  number: number;
+  date: number;
+  finale: number;
+  title: number;
+}
+
+export interface EpisodeMatchInfo {
+  method: 'exact' | 'fuzzy' | 'fallback';
+  score: number;
+  titleSim: number;
+  dateBonus: number;
+  numberBonus: number;
+  matchedByDate: boolean;
+  matchedByNumber: boolean;
+}
+
 export interface AlignedEpisodeRow {
   key: string;
   sortSeason: number;
   sortEpisode: number;
   cells: Partial<Record<EpisodeSource, ClassifiedEpisode | null>>;
   diffs: EpisodeRowDiffs;
+  matchInfoBySource?: Partial<Record<EpisodeSource, EpisodeMatchInfo>>;
+}
+
+export function rowMatchesDiffFilter(row: AlignedEpisodeRow, filter: DiffFilterKind): boolean {
+  if (filter === 'all') return row.diffs.hasAnyDiff;
+  if (filter === 'missing') return row.diffs.hasMissing;
+  if (filter === 'number') return row.diffs.hasNumberMismatch;
+  if (filter === 'date') return row.diffs.hasDateMismatch;
+  if (filter === 'finale') return row.diffs.hasFinaleMismatch;
+  if (filter === 'title') return row.diffs.hasTitleMismatch;
+  return row.diffs.hasAnyDiff;
+}
+
+export function countDiffBreakdown(rows: AlignedEpisodeRow[]): DiffBreakdownCounts {
+  const counts: DiffBreakdownCounts = {
+    any: 0,
+    missing: 0,
+    number: 0,
+    date: 0,
+    finale: 0,
+    title: 0,
+  };
+  for (const row of rows) {
+    if (row.diffs.hasAnyDiff) counts.any += 1;
+    if (row.diffs.hasMissing) counts.missing += 1;
+    if (row.diffs.hasNumberMismatch) counts.number += 1;
+    if (row.diffs.hasDateMismatch) counts.date += 1;
+    if (row.diffs.hasFinaleMismatch) counts.finale += 1;
+    if (row.diffs.hasTitleMismatch) counts.title += 1;
+  }
+  return counts;
 }
 
 export interface AlignedSeasonGroup {
@@ -338,6 +390,7 @@ function buildRowsByName(
     anchorSeason: number;
     anchorEpisode: number;
     cells: Partial<Record<EpisodeSource, ClassifiedEpisode | null>>;
+    matchInfoBySource: Partial<Record<EpisodeSource, EpisodeMatchInfo>>;
   }
 
   const bucketHasAir = (bucket: NameBucket, air: string): boolean => {
@@ -369,7 +422,18 @@ function buildRowsByName(
         b => !usedBucketIds.has(b.id) && norms.some(n => b.normTitles.includes(n))
       );
       if (exactMatch) {
+        const matchedByDate = bucketHasAir(exactMatch, ep.air.trim());
+        const matchedByNumber = bucketHasNumber(exactMatch, ep.s, ep.e);
         exactMatch.cells[src] = ep;
+        exactMatch.matchInfoBySource[src] = {
+          method: 'exact',
+          score: 1,
+          titleSim: 1,
+          dateBonus: 0,
+          numberBonus: 0,
+          matchedByDate,
+          matchedByNumber,
+        };
         for (const n of norms) {
           if (!exactMatch.normTitles.includes(n)) exactMatch.normTitles.push(n);
         }
@@ -384,6 +448,7 @@ function buildRowsByName(
     for (const { ep, norms } of pendingFuzzy) {
       let bestBucket: NameBucket | null = null;
       let bestRankScore = 0;
+      let bestInfo: EpisodeMatchInfo | null = null;
       const epAir = ep.air.trim();
 
       if (norms.length > 0) {
@@ -398,8 +463,10 @@ function buildRowsByName(
           }
           if (maxTitleSim <= 0) continue;
 
-          const dateBonus = bucketHasAir(b, epAir) ? config.sameDateBonus : 0;
-          const numberBonus = bucketHasNumber(b, ep.s, ep.e) ? config.sameNumberBonus : 0;
+          const matchedByDate = bucketHasAir(b, epAir);
+          const matchedByNumber = bucketHasNumber(b, ep.s, ep.e);
+          const dateBonus = matchedByDate ? config.sameDateBonus : 0;
+          const numberBonus = matchedByNumber ? config.sameNumberBonus : 0;
           const combinedScore = Math.min(1, maxTitleSim + dateBonus + numberBonus);
 
           if (combinedScore >= config.threshold) {
@@ -408,6 +475,15 @@ function buildRowsByName(
             if (rankScore > bestRankScore) {
               bestRankScore = rankScore;
               bestBucket = b;
+              bestInfo = {
+                method: 'fuzzy',
+                score: combinedScore,
+                titleSim: maxTitleSim,
+                dateBonus,
+                numberBonus,
+                matchedByDate,
+                matchedByNumber,
+              };
             }
           }
         }
@@ -415,6 +491,9 @@ function buildRowsByName(
 
       if (bestBucket) {
         bestBucket.cells[src] = ep;
+        if (bestInfo) {
+          bestBucket.matchInfoBySource[src] = bestInfo;
+        }
         for (const n of norms) {
           if (!bestBucket.normTitles.includes(n)) bestBucket.normTitles.push(n);
         }
@@ -429,12 +508,15 @@ function buildRowsByName(
     for (const { ep, norms, epAir } of pendingFallback) {
       let bestBucket: NameBucket | null = null;
       let bestRankScore = 0;
+      let bestInfo: EpisodeMatchInfo | null = null;
 
       for (const b of buckets) {
         if (usedBucketIds.has(b.id)) continue;
 
-        const dateBonus = bucketHasAir(b, epAir) ? config.sameDateBonus * 2 : 0;
-        const numberBonus = bucketHasNumber(b, ep.s, ep.e) ? config.sameNumberBonus * 2 : 0;
+        const matchedByDate = bucketHasAir(b, epAir);
+        const matchedByNumber = bucketHasNumber(b, ep.s, ep.e);
+        const dateBonus = matchedByDate ? config.sameDateBonus * 2 : 0;
+        const numberBonus = matchedByNumber ? config.sameNumberBonus * 2 : 0;
         if (dateBonus === 0 && numberBonus === 0) continue;
 
         const hasDigitConflict =
@@ -457,12 +539,24 @@ function buildRowsByName(
           if (rankScore > bestRankScore) {
             bestRankScore = rankScore;
             bestBucket = b;
+            bestInfo = {
+              method: 'fallback',
+              score: combinedScore,
+              titleSim: maxTitleSim,
+              dateBonus,
+              numberBonus,
+              matchedByDate,
+              matchedByNumber,
+            };
           }
         }
       }
 
       if (bestBucket) {
         bestBucket.cells[src] = ep;
+        if (bestInfo) {
+          bestBucket.matchInfoBySource[src] = bestInfo;
+        }
         for (const n of norms) {
           if (!bestBucket.normTitles.includes(n)) bestBucket.normTitles.push(n);
         }
@@ -474,6 +568,7 @@ function buildRowsByName(
           anchorSeason: ep.s,
           anchorEpisode: ep.e,
           cells: { [src]: ep },
+          matchInfoBySource: {},
         };
         buckets.push(created);
         usedBucketIds.add(created.id);
@@ -501,6 +596,8 @@ function buildRowsByName(
         sortEpisode,
         cells,
         diffs: computeRowDiffs(cells, loadedSources),
+        matchInfoBySource:
+          Object.keys(bucket.matchInfoBySource).length > 0 ? bucket.matchInfoBySource : undefined,
       };
     })
     .sort((a, b) => a.sortSeason - b.sortSeason || a.sortEpisode - b.sortEpisode);

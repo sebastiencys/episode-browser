@@ -1,4 +1,14 @@
-import { AlertTriangle, ArrowLeftRight, Check, Database, Download, Search, X } from 'lucide-react';
+import { useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeftRight,
+  Check,
+  Copy,
+  Database,
+  Download,
+  Search,
+  X,
+} from 'lucide-react';
 import type {
   EpisodeSource,
   EpisodeSyncMode,
@@ -6,6 +16,7 @@ import type {
   TmdbSeasonSummary,
   TvdbSeasonType,
 } from '../types/tmdb';
+import type { DiffBreakdownCounts, DiffFilterKind } from '../utils/episodeSync';
 import {
   DEFAULT_PRIMARY_LANGUAGE,
   formatProviderLanguageBadge,
@@ -18,6 +29,9 @@ interface EpisodeControlsProps {
   selectedSeason: string;
   onSeasonChange: (val: string) => void;
   seasons: TmdbSeasonSummary[];
+  hasSpecials: boolean;
+  includeSpecials: boolean;
+  onToggleIncludeSpecials: () => void;
   seasonsCollapsedPreference: boolean;
   onExpandAll: () => void;
   onCollapseAll: () => void;
@@ -34,9 +48,13 @@ interface EpisodeControlsProps {
   onTvdbSeasonTypeChange: (seasonType: TvdbSeasonType) => void;
   onlyDiffs: boolean;
   onToggleOnlyDiffs: () => void;
+  diffFilter: DiffFilterKind;
+  onDiffFilterChange: (next: DiffFilterKind) => void;
+  diffBreakdown: DiffBreakdownCounts;
   diffRowsCount: number;
   canExportCsv: boolean;
   onExportCsv: () => void;
+  onCopyMarkdown: () => Promise<boolean>;
 }
 
 const SYNC_OPTIONS: Array<{ value: EpisodeSyncMode; label: string; title: string }> = [
@@ -57,6 +75,19 @@ const SYNC_OPTIONS: Array<{ value: EpisodeSyncMode; label: string; title: string
   },
 ];
 
+const DIFF_FILTER_CHIPS: Array<{
+  key: DiffFilterKind;
+  label: string;
+  title: string;
+}> = [
+  { key: 'all', label: 'Tous', title: 'Tous les écarts structurels (absent, numéro, date, final)' },
+  { key: 'missing', label: 'Absent', title: 'Épisodes absents sur au moins une source' },
+  { key: 'number', label: 'Numéro', title: 'Épisodes avec une numérotation SxxEyy différente' },
+  { key: 'date', label: 'Date', title: 'Épisodes avec une date de diffusion différente' },
+  { key: 'finale', label: 'Final', title: 'Épisodes avec un statut final différent' },
+  { key: 'title', label: 'Titre', title: 'Épisodes avec un titre différent (filtre optionnel)' },
+];
+
 export function EpisodeControls({
   query,
   onQueryChange,
@@ -64,6 +95,9 @@ export function EpisodeControls({
   selectedSeason,
   onSeasonChange,
   seasons,
+  hasSpecials,
+  includeSpecials,
+  onToggleIncludeSpecials,
   seasonsCollapsedPreference,
   onExpandAll,
   onCollapseAll,
@@ -80,10 +114,15 @@ export function EpisodeControls({
   onTvdbSeasonTypeChange,
   onlyDiffs,
   onToggleOnlyDiffs,
+  diffFilter,
+  onDiffFilterChange,
+  diffBreakdown,
   diffRowsCount,
   canExportCsv,
   onExportCsv,
+  onCopyMarkdown,
 }: EpisodeControlsProps) {
+  const [copiedMd, setCopiedMd] = useState(false);
   const tmdbSelected = selectedSources.includes('tmdb');
   const tvdbSelected = selectedSources.includes('tvdb');
   const imdbSelected = selectedSources.includes('imdb');
@@ -297,10 +336,26 @@ export function EpisodeControls({
           <option value="all">Toutes les saisons ({seasons.length})</option>
           {seasons.map(s => (
             <option key={s.season_number} value={String(s.season_number)}>
-              Saison {s.season_number}
+              {s.season_number === 0 ? 'Saison 0 (Spéciaux)' : `Saison ${s.season_number}`}
             </option>
           ))}
         </select>
+
+        {(hasSpecials || includeSpecials) && (
+          <button
+            type="button"
+            onClick={onToggleIncludeSpecials}
+            aria-pressed={includeSpecials}
+            title="Afficher ou masquer la Saison 0 (Spéciaux) sur TMDB et TVDB"
+            className={`px-2.5 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              includeSpecials
+                ? 'bg-[#1a1c26] border-[#01b4e4] text-[#66d9f7]'
+                : 'bg-[#141418] border-[#2c2c38] text-[#a9abc0] hover:text-[#e6e7ef] hover:bg-[#1e1e26]'
+            }`}
+          >
+            S0
+          </button>
+        )}
 
         {isComparisonMode && (
           <button
@@ -320,15 +375,42 @@ export function EpisodeControls({
         )}
 
         {canExportCsv && (
-          <button
-            type="button"
-            onClick={onExportCsv}
-            title="Exporter la vue actuelle en fichier CSV"
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-[#2c2c38] bg-[#141418] hover:bg-[#1e1e26] text-[#c7c9d8] hover:text-[#e6e7ef] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>CSV</span>
-          </button>
+          <div className="inline-flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onExportCsv}
+              title="Exporter la vue actuelle en fichier CSV"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-[#2c2c38] bg-[#141418] hover:bg-[#1e1e26] text-[#c7c9d8] hover:text-[#e6e7ef] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void onCopyMarkdown().then(ok => {
+                  if (ok) {
+                    setCopiedMd(true);
+                    window.setTimeout(() => setCopiedMd(false), 1800);
+                  }
+                });
+              }}
+              title="Copier le tableau Markdown de la vue actuelle dans le presse-papiers"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-[#2c2c38] bg-[#141418] hover:bg-[#1e1e26] text-[#c7c9d8] hover:text-[#e6e7ef] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {copiedMd ? (
+                <>
+                  <Check className="w-3.5 h-3.5 shrink-0 text-[#90cea1]" aria-hidden="true" />
+                  <span className="text-[#90cea1]">Copié</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>MD</span>
+                </>
+              )}
+            </button>
+          </div>
         )}
 
         <div className="inline-flex items-center gap-1.5">
@@ -365,6 +447,41 @@ export function EpisodeControls({
           {countLabel}
         </span>
       </div>
+
+      {isComparisonMode && onlyDiffs && (
+        <div
+          className="flex flex-wrap items-center gap-1.5 bg-[#141418] border border-[#272732] rounded-lg px-3 py-2"
+          role="group"
+          aria-label="Filtrer les écarts par catégorie"
+        >
+          <span className="text-[11px] font-medium text-[#8e90a6] mr-1 whitespace-nowrap">
+            Type d&apos;écart :
+          </span>
+          {DIFF_FILTER_CHIPS.map(chip => {
+            const count = chip.key === 'all' ? diffBreakdown.any : diffBreakdown[chip.key];
+            const active = diffFilter === chip.key;
+            const muted = count === 0 && !active;
+            return (
+              <button
+                key={chip.key}
+                type="button"
+                onClick={() => onDiffFilterChange(chip.key)}
+                aria-pressed={active}
+                title={chip.title}
+                className={`px-2.5 py-1 text-[11px] font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
+                  active
+                    ? 'bg-amber-500/15 border-amber-400/70 text-amber-300'
+                    : muted
+                      ? 'bg-[#111115] border-[#22222c] text-[#5e6076] hover:text-[#9ca0b5]'
+                      : 'bg-[#18181f] border-[#2c2c38] text-[#c7c9d8] hover:text-[#e6e7ef] hover:bg-[#22222e]'
+                }`}
+              >
+                {chip.label} ({count})
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

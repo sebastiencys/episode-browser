@@ -183,6 +183,68 @@ export function buildComparisonCsv(
   return lines.join('\r\n');
 }
 
+function escapeMdCell(value: string | null | undefined): string {
+  return (value || '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim();
+}
+
+export function buildComparisonMarkdown(
+  showTitle: string,
+  sources: EpisodeSource[],
+  groupedBySeason: AlignedSeasonGroup[],
+  options?: { onlyDiffs?: boolean }
+): string {
+  const lines: string[] = [
+    `# ${showTitle.trim() || 'Série'}${options?.onlyDiffs ? ' — Écarts' : ''}`,
+    '',
+  ];
+
+  const hasAnyRow = groupedBySeason.some(group => group.rows.length > 0);
+  if (!hasAnyRow) {
+    lines.push('_Aucun épisode à afficher._');
+    return lines.join('\n');
+  }
+
+  const isMulti = sources.length >= 2;
+  const headerCols = [
+    ...sources.map(src => src.toUpperCase()),
+    ...(isMulti ? ['Écarts'] : []),
+  ];
+  const sepCols = headerCols.map(() => '---');
+
+  for (const group of groupedBySeason) {
+    if (group.rows.length === 0) continue;
+    const seasonTitle = group.season === 0 ? 'Saison 0 (Spéciaux)' : `Saison ${group.season}`;
+    lines.push(`## ${seasonTitle}`, '');
+    lines.push(`| ${headerCols.join(' | ')} |`);
+    lines.push(`| ${sepCols.join(' | ')} |`);
+
+    for (const row of group.rows) {
+      const cells = sources.map(src => {
+        const ep = row.cells[src];
+        if (!ep) return '—';
+        const parts = [`**${ep.code}** ${escapeMdCell(ep.title || `Épisode ${ep.e}`)}`];
+        if (ep.air) parts.push(`(${ep.air})`);
+        return parts.join(' ');
+      });
+
+      if (isMulti) {
+        const diffTags: string[] = [];
+        if (row.diffs.hasMissing) diffTags.push('absent');
+        if (row.diffs.hasNumberMismatch) diffTags.push('numéro');
+        if (row.diffs.hasTitleMismatch) diffTags.push('titre');
+        if (row.diffs.hasDateMismatch) diffTags.push('date');
+        if (row.diffs.hasFinaleMismatch) diffTags.push('final');
+        cells.push(diffTags.length > 0 ? diffTags.join(', ') : 'ok');
+      }
+
+      lines.push(`| ${cells.join(' | ')} |`);
+    }
+    lines.push('');
+  }
+
+  return lines.join('\n').trimEnd();
+}
+
 export function triggerTextDownload(filename: string, content: string, mimeType: string): void {
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);

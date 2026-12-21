@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import type { ClassifiedEpisode } from '../types/tmdb';
 import {
   alignEpisodesAcrossSources,
+  countDiffBreakdown,
   normalizeEpisodeTitle,
+  rowMatchesDiffFilter,
+  sanitizeNameSyncConfig,
   sortSourcesCanonical,
 } from './episodeSync';
 
@@ -538,6 +541,86 @@ test('alignEpisodesAcrossSources matches Émission N° 07/08/09 with Émission 7
   // Émission N° 10 must NOT falsely match Émission 11 even though [10] appears in TVDB title
   const s2e04 = result.filteredRows.find(r => r.cells.tmdb?.code === 'S02E04');
   assert.equal(s2e04?.cells.tvdb, null);
+});
+
+test('sanitizeNameSyncConfig allows bonuses up to 100%', () => {
+  const clamped = sanitizeNameSyncConfig({
+    threshold: 0.72,
+    sameDateBonus: 1,
+    sameNumberBonus: 1.5,
+  });
+  assert.equal(clamped.sameDateBonus, 1);
+  assert.equal(clamped.sameNumberBonus, 1);
+});
+
+test('alignEpisodesAcrossSources populates matchInfoBySource for exact, fuzzy, and fallback matches', () => {
+  const tmdb = [
+    makeEp(1, 1, 'Pilot', '2020-01-01'),
+    makeEp(1, 2, 'Affaire Chillou • 19 ans de recherches pour la vérité', '2020-01-08'),
+    makeEp(1, 3, 'Alpha Beta Gamma', '2020-01-15'),
+  ];
+  const tvdb = [
+    makeEp(1, 1, 'Pilot', '2020-01-01'),
+    makeEp(1, 2, 'Affaire Chantal de Chillou', '2020-01-08'),
+    makeEp(1, 3, 'Completely Different Name', '2020-01-15'),
+  ];
+
+  const result = alignEpisodesAcrossSources({
+    sources: ['tmdb', 'tvdb'],
+    episodesBySource: { tmdb, tvdb },
+    loadedSources: ['tmdb', 'tvdb'],
+    syncMode: 'name',
+    query: '',
+    season: 'all',
+    nameSyncConfig: { threshold: 0.7, sameDateBonus: 0.2, sameNumberBonus: 0.15 },
+  });
+
+  const r1 = result.filteredRows.find(r => r.cells.tmdb?.code === 'S01E01');
+  assert.equal(r1?.matchInfoBySource?.tvdb?.method, 'exact');
+
+  const r2 = result.filteredRows.find(r => r.cells.tmdb?.code === 'S01E02');
+  assert.equal(r2?.matchInfoBySource?.tvdb?.method, 'fuzzy');
+  assert.equal(r2?.matchInfoBySource?.tvdb?.dateBonus, 0.2);
+
+  const r3 = result.filteredRows.find(r => r.cells.tmdb?.code === 'S01E03');
+  assert.equal(r3?.matchInfoBySource?.tvdb?.method, 'fallback');
+  assert.equal(r3?.matchInfoBySource?.tvdb?.dateBonus, 0.4);
+  assert.equal(r3?.matchInfoBySource?.tvdb?.numberBonus, 0.3);
+});
+
+test('countDiffBreakdown and rowMatchesDiffFilter track categories while keeping title opt-in', () => {
+  const tmdb = [
+    makeEp(1, 1, 'Chute libre', '2008-01-20'), // title-only diff
+    makeEp(1, 2, 'Le Choix', '2008-01-27'), // date diff
+    makeEp(1, 3, 'Final', '2008-02-03', 'season_finale'), // finale diff
+    makeEp(1, 4, 'Exclusif', '2008-02-10'), // missing on tvdb
+  ];
+  const tvdb = [
+    makeEp(1, 1, 'Pilot', '2008-01-20'),
+    makeEp(1, 2, 'Le Choix', '2008-01-28'),
+    makeEp(1, 3, 'Final', '2008-02-03'),
+  ];
+
+  const result = alignEpisodesAcrossSources({
+    sources: ['tmdb', 'tvdb'],
+    episodesBySource: { tmdb, tvdb },
+    loadedSources: ['tmdb', 'tvdb'],
+    syncMode: 'numbering',
+    query: '',
+    season: 'all',
+  });
+
+  const breakdown = countDiffBreakdown(result.filteredRows);
+  assert.equal(breakdown.any, 3);
+  assert.equal(breakdown.title, 1);
+  assert.equal(breakdown.date, 1);
+  assert.equal(breakdown.finale, 1);
+  assert.equal(breakdown.missing, 1);
+  assert.equal(breakdown.number, 0);
+
+  assert.equal(result.filteredRows.filter(r => rowMatchesDiffFilter(r, 'all')).length, 3);
+  assert.equal(result.filteredRows.filter(r => rowMatchesDiffFilter(r, 'title')).length, 1);
+  assert.equal(result.filteredRows.filter(r => rowMatchesDiffFilter(r, 'missing')).length, 1);
 });
 
 

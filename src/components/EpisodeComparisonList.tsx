@@ -29,7 +29,11 @@ import {
   formatFrenchDate,
   splitHighlightSegments,
 } from '../utils/episodeSearch';
-import type { AlignedEpisodeRow, AlignedSeasonGroup } from '../utils/episodeSync';
+import type {
+  AlignedEpisodeRow,
+  AlignedSeasonGroup,
+  EpisodeMatchInfo,
+} from '../utils/episodeSync';
 import { getFinaleLabel } from '../utils/finaleDetector';
 import {
   DEFAULT_PRIMARY_LANGUAGE,
@@ -195,6 +199,32 @@ function CompactFinaleTag({ kind }: { kind: FinaleKind }) {
   );
 }
 
+function formatMatchBadge(info: EpisodeMatchInfo): { label: string; tooltip: string; toneClass: string } {
+  const scorePct = Math.round(info.score * 100);
+  if (info.method === 'exact') {
+    return {
+      label: 'Exact',
+      tooltip: 'Correspondance exacte du titre normalisé',
+      toneClass: 'border-[#90cea1]/35 bg-[#19221c] text-[#90cea1]',
+    };
+  }
+  const parts = [`titre ${Math.round(info.titleSim * 100)} %`];
+  if (info.dateBonus > 0) parts.push(`date +${Math.round(info.dateBonus * 100)} %`);
+  if (info.numberBonus > 0) parts.push(`num +${Math.round(info.numberBonus * 100)} %`);
+  if (info.method === 'fallback') {
+    return {
+      label: `2× · ${scorePct} %`,
+      tooltip: `Rattrapage 2× · Score ${scorePct} % (${parts.join(' + ')})`,
+      toneClass: 'border-amber-400/35 bg-amber-500/10 text-amber-300',
+    };
+  }
+  return {
+    label: `${scorePct} %`,
+    tooltip: `Score ${scorePct} % (${parts.join(' + ')})`,
+    toneClass: 'border-[#01b4e4]/35 bg-[#142029] text-[#66d9f7]',
+  };
+}
+
 function ComparisonCell({
   source,
   showId,
@@ -207,6 +237,7 @@ function ComparisonCell({
   isSourceLoading,
   sourceError,
   rowDiffs,
+  matchInfo,
 }: {
   source: EpisodeSource;
   showId: number;
@@ -219,6 +250,7 @@ function ComparisonCell({
   isSourceLoading: boolean;
   sourceError: string;
   rowDiffs: AlignedEpisodeRow['diffs'];
+  matchInfo?: EpisodeMatchInfo;
 }) {
   const sourceLabel = getSourceShortLabel(source);
   const accent = getSourceAccentClasses(source);
@@ -320,6 +352,18 @@ function ComparisonCell({
             ) : (
               ep.finaleKind && <CompactFinaleTag kind={ep.finaleKind} />
             )}
+
+            {syncMode === 'name' && matchInfo && (() => {
+              const badge = formatMatchBadge(matchInfo);
+              return (
+                <span
+                  title={badge.tooltip}
+                  className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap shrink-0 tabular-nums ${badge.toneClass}`}
+                >
+                  {badge.label}
+                </span>
+              );
+            })()}
           </div>
 
           <div className="inline-flex items-center gap-1 shrink-0">
@@ -567,9 +611,10 @@ export function EpisodeComparisonList({
             const isExpanded =
               season in manualExpanded ? manualExpanded[season] : defaultExpanded;
             const diffCount = rows.filter(r => r.diffs.hasAnyDiff).length;
+            const seasonLabel = season === 0 ? 'Saison 0 (Spéciaux)' : `Saison ${season}`;
 
             return (
-              <section key={season} className="space-y-2" aria-label={`Saison ${season}`}>
+              <section key={season} className="space-y-2" aria-label={seasonLabel}>
                 <div className="flex items-center rounded-lg bg-[#141418] border border-[#272732] overflow-hidden">
                   <button
                     type="button"
@@ -585,7 +630,7 @@ export function EpisodeComparisonList({
                       <ChevronRight className="w-4 h-4 text-[#8e90a6] shrink-0" aria-hidden="true" />
                     )}
                     <span className="font-display text-sm font-semibold text-[#90cea1] uppercase tracking-wider truncate">
-                      Saison {season}
+                      {seasonLabel}
                     </span>
                     <span className="text-xs text-[#8e90a6] tabular-nums whitespace-nowrap">
                       ({rows.length} ligne{rows.length > 1 ? 's' : ''}
@@ -603,8 +648,8 @@ export function EpisodeComparisonList({
                             href={sLink.url}
                             target="_blank"
                             rel="noopener noreferrer"
-                            aria-label={`Voir la saison ${season} sur ${sLink.label}`}
-                            title={`Ouvrir la saison ${season} sur ${sLink.label}`}
+                            aria-label={`Voir ${seasonLabel} sur ${sLink.label}`}
+                            title={`Ouvrir ${seasonLabel} sur ${sLink.label}`}
                             className="inline-flex items-center gap-1 px-2.5 py-2.5 text-[11px] font-medium text-[#6d7088] hover:text-[#01b4e4] hover:bg-[#191920] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#01b4e4]/70 transition-colors whitespace-nowrap shrink-0"
                           >
                             <span>{sLink.label}</span>
@@ -647,6 +692,7 @@ export function EpisodeComparisonList({
                                 isSourceLoading={Boolean(sourceLoading[source])}
                                 sourceError={sourceErrors[source] || ''}
                                 rowDiffs={row.diffs}
+                                matchInfo={row.matchInfoBySource?.[source]}
                               />
                             ))}
                           </div>

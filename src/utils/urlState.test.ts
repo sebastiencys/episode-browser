@@ -56,4 +56,10 @@ test('buildAppUrlSearch omits redundant single-source flags and preserves sharea
     }),
     '?tv=1396&sources=tmdb%2Ctvdb&sync=date&order=absolute&season=2&diffs=1'
   );
+
+  assert.equal(parseAppUrlState('?tv=1396&season=0').season, '0');
+  assert.equal(
+    buildAppUrlSearch({ tvId: 1396, sources: ['tmdb'], season: '0' }),
+    '?tv=1396&sources=tmdb&season=0'
+  );
 });

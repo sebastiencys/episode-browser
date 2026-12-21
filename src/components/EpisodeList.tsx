@@ -484,9 +484,10 @@ export function EpisodeList({
         const isExpanded =
           season in manualExpanded ? manualExpanded[season] : defaultExpanded;
         const seasonLink = getSeasonLink(activeSource, showId, season, tvdbId, imdbId);
+        const seasonLabel = season === 0 ? 'Saison 0 (Spéciaux)' : `Saison ${season}`;
 
         return (
-          <section key={season} className="space-y-2" aria-label={`Saison ${season}`}>
+          <section key={season} className="space-y-2" aria-label={seasonLabel}>
             <div className="flex items-center rounded-lg bg-[#141418] border border-[#272732] overflow-hidden">
               <button
                 type="button"
@@ -502,7 +503,7 @@ export function EpisodeList({
                   <ChevronRight className="w-4 h-4 text-[#8e90a6] shrink-0" aria-hidden="true" />
                 )}
                 <span className="font-display text-sm font-semibold text-[#90cea1] uppercase tracking-wider truncate">
-                  Saison {season}
+                  {seasonLabel}
                 </span>
                 <span className="text-xs text-[#8e90a6] tabular-nums whitespace-nowrap">
                   ({episodes.length} épisode{episodes.length > 1 ? 's' : ''})
@@ -515,8 +516,8 @@ export function EpisodeList({
                 href={seasonLink.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                aria-label={`Voir la saison ${season} sur ${seasonLink.label}`}
-                title={`Ouvrir la saison ${season} sur ${seasonLink.label}`}
+                aria-label={`Voir ${seasonLabel} sur ${seasonLink.label}`}
+                title={`Ouvrir ${seasonLabel} sur ${seasonLink.label}`}
                 className="inline-flex items-center gap-1 px-3 py-2.5 text-[11px] font-medium text-[#6d7088] hover:text-[#01b4e4] hover:bg-[#191920] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#01b4e4]/70 transition-colors whitespace-nowrap shrink-0"
               >
                 <span>{seasonLink.label}</span>

@@ -582,7 +582,7 @@ export function Header({
                     id="name-sync-date-bonus"
                     type="range"
                     min={0}
-                    max={40}
+                    max={100}
                     step={5}
                     value={Math.round(nameSyncConfig.sameDateBonus * 100)}
                     onChange={e =>
@@ -608,7 +608,7 @@ export function Header({
                     id="name-sync-number-bonus"
                     type="range"
                     min={0}
-                    max={40}
+                    max={100}
                     step={5}
                     value={Math.round(nameSyncConfig.sameNumberBonus * 100)}
                     onChange={e =>

@@ -4,6 +4,7 @@ import {
   BACKUP_SCHEMA_VERSION,
   buildAppBackupPayload,
   buildComparisonCsv,
+  buildComparisonMarkdown,
   parseAppBackupPayload,
 } from './dataExport';
 import type { AlignedSeasonGroup } from './episodeSync';
@@ -92,3 +93,50 @@ test('buildComparisonCsv escapes quotes/commas and tags diff details accurately'
     '1,oui,absent,S01E01,"Pilot, ""Part 1""",Chute libre,2008-01-20,,,,'
   );
 });
+
+test('buildComparisonMarkdown formats tables, escapes pipes, and labels Season 0', () => {
+  const groups: AlignedSeasonGroup[] = [
+    {
+      season: 0,
+      rows: [
+        {
+          key: 's0r1',
+          sortSeason: 0,
+          sortEpisode: 1,
+          cells: {
+            tmdb: {
+              s: 0,
+              e: 1,
+              code: 'S00E01',
+              title: 'Special | Bonus',
+              overview: '',
+              air: '2008-01-01',
+              rating: 0,
+              votes: 0,
+              still: '',
+              finaleKind: null,
+              isFinalEpisode: false,
+            },
+            tvdb: null,
+          },
+          diffs: {
+            hasAnyDiff: true,
+            hasMissing: true,
+            hasNumberMismatch: false,
+            hasTitleMismatch: false,
+            hasDateMismatch: false,
+            hasFinaleMismatch: false,
+          },
+        },
+      ],
+    },
+  ];
+
+  const md = buildComparisonMarkdown('Breaking Bad', ['tmdb', 'tvdb'], groups, {
+    onlyDiffs: true,
+  });
+  assert.match(md, /^# Breaking Bad — Écarts/m);
+  assert.match(md, /^## Saison 0 \(Spéciaux\)/m);
+  assert.match(md, /\*\*S00E01\*\* Special \\\| Bonus \(2008-01-01\) \| — \| absent \|/);
+});
+

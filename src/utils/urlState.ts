@@ -54,7 +54,7 @@ export function parseAppUrlState(search: string): ParsedAppUrlState {
 
   const rawSeason = params.get('season')?.trim();
   const season =
-    rawSeason && /^\d{1,3}$/.test(rawSeason) && Number(rawSeason) > 0 ? rawSeason : undefined;
+    rawSeason && /^\d{1,3}$/.test(rawSeason) && Number(rawSeason) >= 0 ? rawSeason : undefined;
 
   const rawDiffs = params.get('diffs')?.trim().toLowerCase();
   const onlyDiffs =
