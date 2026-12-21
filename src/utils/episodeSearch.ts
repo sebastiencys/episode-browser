@@ -136,14 +136,42 @@ export function formatDisplaySecondaryTitle(
   return cleanSec;
 }
 
+function foldChar(ch: string): string {
+  if (ch === 'œ' || ch === 'Œ') return 'oe';
+  if (ch === 'æ' || ch === 'Æ') return 'ae';
+  if (ch === '’' || ch === '‘' || ch === 'ʼ') return "'";
+  if (ch === '–' || ch === '—') return '-';
+  return ch
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+export function foldSearchText(text: string): string {
+  let out = '';
+  for (let i = 0; i < text.length; i += 1) {
+    out += foldChar(text[i]);
+  }
+  return out;
+}
+
+export function textMatchesSearch(text: string | null | undefined, rawQuery: string): boolean {
+  if (!text) return false;
+  const query = foldSearchText(rawQuery.trim());
+  if (!query) return false;
+  return foldSearchText(text).includes(query);
+}
+
 export function episodeMatchesQuery(ep: ClassifiedEpisode, rawQuery: string): boolean {
-  const query = rawQuery.trim().toLowerCase();
-  if (!query) return true;
+  const trimmed = rawQuery.trim();
+  if (!trimmed) return true;
+  const query = foldSearchText(trimmed);
 
   const compactCode = `s${ep.s}e${ep.e}`;
   const paddedCode = ep.code.toLowerCase();
-  const matchable =
-    `${paddedCode} ${compactCode} ${ep.title} ${ep.secondaryTitle || ''} ${ep.overview}`.toLowerCase();
+  const matchable = foldSearchText(
+    `${paddedCode} ${compactCode} ${ep.title} ${ep.secondaryTitle || ''} ${ep.overview}`
+  );
 
   if (matchable.includes(query)) return true;
 
@@ -154,7 +182,7 @@ export function episodeMatchesQuery(ep: ClassifiedEpisode, rawQuery: string): bo
     }
   }
 
-  return episodeMatchesDate(ep.air, query);
+  return episodeMatchesDate(ep.air, trimmed);
 }
 
 export function filterEpisodes(
@@ -200,19 +228,49 @@ export function splitHighlightSegments(
   text: string,
   rawQuery: string
 ): Array<{ text: string; match: boolean }> {
-  const query = rawQuery.trim();
+  const query = foldSearchText(rawQuery.trim());
   if (!query || !text) return [{ text, match: false }];
 
-  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const regex = new RegExp(`(${escaped})`, 'gi');
-  const parts = text.split(regex);
+  // Build folded string alongside original character start/end offsets
+  let folded = '';
+  const origStartForFolded: number[] = [];
+  const origEndForFolded: number[] = [];
 
-  return parts
-    .filter(part => part.length > 0)
-    .map(part => ({
-      text: part,
-      match: part.toLowerCase() === query.toLowerCase(),
-    }));
+  for (let i = 0; i < text.length; i += 1) {
+    const f = foldChar(text[i]);
+    for (let j = 0; j < f.length; j += 1) {
+      folded += f[j];
+      origStartForFolded.push(i);
+      origEndForFolded.push(i + 1);
+    }
+  }
+
+  const segments: Array<{ text: string; match: boolean }> = [];
+  let origCursor = 0;
+  let searchPos = 0;
+
+  while (searchPos <= folded.length - query.length) {
+    const matchIdx = folded.indexOf(query, searchPos);
+    if (matchIdx === -1) break;
+
+    const matchOrigStart = origStartForFolded[matchIdx];
+    const matchOrigEnd = origEndForFolded[matchIdx + query.length - 1];
+
+    if (matchOrigStart > origCursor) {
+      segments.push({ text: text.slice(origCursor, matchOrigStart), match: false });
+    }
+    if (matchOrigEnd > matchOrigStart) {
+      segments.push({ text: text.slice(matchOrigStart, matchOrigEnd), match: true });
+    }
+    origCursor = matchOrigEnd;
+    searchPos = matchIdx + query.length;
+  }
+
+  if (origCursor < text.length) {
+    segments.push({ text: text.slice(origCursor), match: false });
+  }
+
+  return segments.length > 0 ? segments : [{ text, match: false }];
 }
 
 export function formatFrenchDate(dateStr: string): string {

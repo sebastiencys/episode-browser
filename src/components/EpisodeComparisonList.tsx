@@ -6,7 +6,10 @@ import {
   ChevronRight,
   ExternalLink,
   Flag,
+  Link2,
   RefreshCw,
+  RotateCcw,
+  Unlink,
   X,
 } from 'lucide-react';
 import {
@@ -24,10 +27,16 @@ import type {
   TvdbSeasonType,
 } from '../types/tmdb';
 import {
+  computeDateDeltaDays,
+  computeTitleDiffSegments,
+  formatDateDeltaLabel,
+} from '../utils/episodeDiffDisplay';
+import {
   episodeMatchesDate,
   formatDisplaySecondaryTitle,
   formatFrenchDate,
   splitHighlightSegments,
+  textMatchesSearch,
 } from '../utils/episodeSearch';
 import type {
   AlignedEpisodeRow,
@@ -41,6 +50,13 @@ import {
   getBaseLanguageCode,
   getLanguageMeta,
 } from '../utils/localeLanguages';
+import { episodeStableKey } from '../utils/manualPairings';
+
+export interface PendingManualLink {
+  source: EpisodeSource;
+  epKey: string;
+  label: string;
+}
 
 interface EpisodeComparisonListProps {
   showId: number;
@@ -59,6 +75,18 @@ interface EpisodeComparisonListProps {
   forceExpandAll: boolean;
   seasonsCollapsedPreference: boolean;
   collapseEpoch: number;
+  overviewsExpandedPreference?: boolean;
+  overviewsEpoch?: number;
+  activeDiffRowKey?: string | null;
+  diffNavEpoch?: number;
+  pendingLink: PendingManualLink | null;
+  hasManualPairings: boolean;
+  onStartLink: (link: PendingManualLink) => void;
+  onCompleteLink: (target: { source: EpisodeSource; epKey: string }) => void;
+  onCancelLink: () => void;
+  onDetachCell: (row: AlignedEpisodeRow, source: EpisodeSource, ep: ClassifiedEpisode) => void;
+  onRestoreDetached: (source: EpisodeSource, ep: ClassifiedEpisode) => void;
+  onResetManualPairings: () => void;
   onRemoveSource: (source: EpisodeSource) => void;
   onRetrySource: (source: EpisodeSource) => void;
   onOpenSourceSettings: () => void;
@@ -200,6 +228,13 @@ function CompactFinaleTag({ kind }: { kind: FinaleKind }) {
 }
 
 function formatMatchBadge(info: EpisodeMatchInfo): { label: string; tooltip: string; toneClass: string } {
+  if (info.method === 'manual') {
+    return {
+      label: 'Manuel',
+      tooltip: 'Appairage forcé manuellement (mémorisé localement)',
+      toneClass: 'border-[#01b4e4]/50 bg-[#01b4e4]/15 text-[#66d9f7]',
+    };
+  }
   const scorePct = Math.round(info.score * 100);
   if (info.method === 'exact') {
     return {
@@ -225,6 +260,49 @@ function formatMatchBadge(info: EpisodeMatchInfo): { label: string; tooltip: str
   };
 }
 
+function TitleWithDiffHighlight({
+  title,
+  query,
+  referenceTitle,
+  showDiff,
+}: {
+  title: string;
+  query: string;
+  referenceTitle?: string | null;
+  showDiff: boolean;
+}) {
+  if (query.trim()) {
+    return <HighlightedText text={title} query={query} />;
+  }
+  if (!showDiff || !referenceTitle) {
+    return <>{title}</>;
+  }
+  const segments = computeTitleDiffSegments(title, referenceTitle);
+  const hasAnySame = segments.some(s => !s.diff && /\S/.test(s.text));
+  const hasAnyDiff = segments.some(s => s.diff);
+  if (!hasAnyDiff || !hasAnySame) {
+    // If titles are completely different (e.g. FR vs EN), avoid underlining every single word
+    return <>{title}</>;
+  }
+  return (
+    <>
+      {segments.map((seg, idx) =>
+        seg.diff ? (
+          <span
+            key={idx}
+            className="text-amber-100 underline decoration-amber-400/70 decoration-dotted underline-offset-4"
+            title="Terme différent de la source de référence"
+          >
+            {seg.text}
+          </span>
+        ) : (
+          <span key={idx}>{seg.text}</span>
+        )
+      )}
+    </>
+  );
+}
+
 function ComparisonCell({
   source,
   showId,
@@ -236,8 +314,19 @@ function ComparisonCell({
   syncMode,
   isSourceLoading,
   sourceError,
-  rowDiffs,
+  row,
   matchInfo,
+  referenceAir,
+  referenceTitle,
+  isReferenceSource,
+  presentSourcesCount,
+  overviewsExpandedPreference,
+  overviewsEpoch,
+  pendingLink,
+  onStartLink,
+  onCompleteLink,
+  onDetachCell,
+  onRestoreDetached,
 }: {
   source: EpisodeSource;
   showId: number;
@@ -249,16 +338,30 @@ function ComparisonCell({
   syncMode: EpisodeSyncMode;
   isSourceLoading: boolean;
   sourceError: string;
-  rowDiffs: AlignedEpisodeRow['diffs'];
+  row: AlignedEpisodeRow;
   matchInfo?: EpisodeMatchInfo;
+  referenceAir?: string | null;
+  referenceTitle?: string | null;
+  isReferenceSource: boolean;
+  presentSourcesCount: number;
+  overviewsExpandedPreference: boolean;
+  overviewsEpoch: number;
+  pendingLink: PendingManualLink | null;
+  onStartLink: (link: PendingManualLink) => void;
+  onCompleteLink: (target: { source: EpisodeSource; epKey: string }) => void;
+  onDetachCell: (row: AlignedEpisodeRow, source: EpisodeSource, ep: ClassifiedEpisode) => void;
+  onRestoreDetached: (source: EpisodeSource, ep: ClassifiedEpisode) => void;
 }) {
+  const rowDiffs = row.diffs;
   const sourceLabel = getSourceShortLabel(source);
   const accent = getSourceAccentClasses(source);
 
-  const overviewMatches = Boolean(
-    ep && query && ep.overview && ep.overview.toLowerCase().includes(query.toLowerCase())
-  );
-  const [showOverview, setShowOverview] = useState(overviewMatches);
+  const overviewMatches = Boolean(ep && query && textMatchesSearch(ep.overview, query));
+  const [showOverview, setShowOverview] = useState(overviewsExpandedPreference || overviewMatches);
+
+  useEffect(() => {
+    setShowOverview(overviewsExpandedPreference || overviewMatches);
+  }, [overviewsEpoch, overviewsExpandedPreference]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (overviewMatches) {
@@ -292,6 +395,7 @@ function ComparisonCell({
   }
 
   const epTitle = ep.title || `Épisode ${ep.e}`;
+  const epKey = episodeStableKey(ep);
   const secondarySubtitle = formatDisplaySecondaryTitle(
     epTitle,
     ep.secondaryTitle,
@@ -301,14 +405,24 @@ function ComparisonCell({
   const formattedAir = formatFrenchDate(ep.air);
   const epLink = getEpisodeLink(source, showId, ep, tvdbId, imdbId);
   const dateMatches = Boolean(query && episodeMatchesDate(ep.air, query));
+  const dateDeltaLabel =
+    !isReferenceSource && rowDiffs.hasDateMismatch
+      ? formatDateDeltaLabel(computeDateDeltaDays(referenceAir, ep.air))
+      : '';
   const hasFallbackLanguage = Boolean(
     ep.language &&
       getBaseLanguageCode(ep.language) !== getBaseLanguageCode(providerPrimaryLanguage)
   );
   const fallbackMeta = hasFallbackLanguage ? getLanguageMeta(ep.language) : null;
 
-  const cardSurface =
-    ep.finaleKind === 'series_finale'
+  const isSelectedForLink =
+    Boolean(pendingLink && pendingLink.source === source && pendingLink.epKey === epKey);
+  const canAcceptLink = Boolean(pendingLink && pendingLink.source !== source);
+  const showManualBadge = matchInfo?.method === 'manual';
+
+  const cardSurface = isSelectedForLink
+    ? 'bg-[#0f222d] border-[#01b4e4] ring-1 ring-[#01b4e4]/60'
+    : ep.finaleKind === 'series_finale'
       ? 'bg-amber-500/[0.06] border-amber-400/45'
       : ep.finaleKind === 'season_finale'
         ? 'bg-[#01b4e4]/[0.05] border-[#01b4e4]/35'
@@ -320,7 +434,7 @@ function ComparisonCell({
 
   return (
     <div
-      className={`rounded-lg border px-3 py-2.5 flex flex-col gap-1.5 transition-colors ${cardSurface}`}
+      className={`group rounded-lg border px-3 py-2.5 flex flex-col gap-1.5 transition-colors ${cardSurface}`}
       data-source={source}
       data-episode-code={ep.code}
     >
@@ -353,7 +467,7 @@ function ComparisonCell({
               ep.finaleKind && <CompactFinaleTag kind={ep.finaleKind} />
             )}
 
-            {syncMode === 'name' && matchInfo && (() => {
+            {(showManualBadge || (syncMode === 'name' && matchInfo)) && matchInfo && (() => {
               const badge = formatMatchBadge(matchInfo);
               return (
                 <span
@@ -367,6 +481,60 @@ function ComparisonCell({
           </div>
 
           <div className="inline-flex items-center gap-1 shrink-0">
+            {isSelectedForLink ? (
+              <span className="inline-flex items-center gap-1 rounded border border-[#01b4e4]/60 bg-[#01b4e4]/20 px-1.5 py-0.5 text-[10px] font-semibold text-[#66d9f7]">
+                Sélectionné
+              </span>
+            ) : canAcceptLink ? (
+              <button
+                type="button"
+                onClick={() => onCompleteLink({ source, epKey })}
+                className="inline-flex items-center gap-1 rounded border border-[#01b4e4]/70 bg-[#01b4e4]/20 hover:bg-[#01b4e4]/35 px-2 py-0.5 text-[10px] font-semibold text-[#66d9f7] transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Link2 className="w-3 h-3" aria-hidden="true" />
+                <span>Associer ici</span>
+              </button>
+            ) : (
+              <>
+                {row.isManualDetached && (
+                  <button
+                    type="button"
+                    onClick={() => onRestoreDetached(source, ep)}
+                    title="Réactiver l'appairage automatique pour cet épisode"
+                    aria-label={`Réactiver l'appairage automatique pour ${ep.code}`}
+                    className="inline-flex items-center p-1 rounded text-[#8e90a6] hover:text-[#90cea1] hover:bg-[#1f222d] transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                  </button>
+                )}
+                {presentSourcesCount >= 2 && (
+                  <button
+                    type="button"
+                    onClick={() => onDetachCell(row, source, ep)}
+                    title="Détacher cet épisode sur sa propre ligne"
+                    aria-label={`Détacher ${ep.code} (${sourceLabel})`}
+                    className="inline-flex items-center p-1 rounded text-[#6d7088] hover:text-amber-300 hover:bg-[#1f222d] opacity-70 group-hover:opacity-100 focus-visible:opacity-100 transition-all cursor-pointer"
+                  >
+                    <Unlink className="w-3 h-3" aria-hidden="true" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    onStartLink({
+                      source,
+                      epKey,
+                      label: `${sourceLabel} ${ep.code} « ${epTitle} »`,
+                    })
+                  }
+                  title="Associer manuellement avec un épisode d'une autre source"
+                  aria-label={`Associer ${ep.code} (${sourceLabel})`}
+                  className="inline-flex items-center p-1 rounded text-[#6d7088] hover:text-[#66d9f7] hover:bg-[#1f222d] opacity-70 group-hover:opacity-100 focus-visible:opacity-100 transition-all cursor-pointer"
+                >
+                  <Link2 className="w-3 h-3" aria-hidden="true" />
+                </button>
+              </>
+            )}
             {fallbackMeta && (
               <span
                 title={`Titre de repli (${fallbackMeta.label})`}
@@ -391,7 +559,12 @@ function ComparisonCell({
         </div>
 
         <h4 className="text-sm font-semibold text-[#f1f2f7] leading-snug break-words">
-          <HighlightedText text={epTitle} query={query} />
+          <TitleWithDiffHighlight
+            title={epTitle}
+            query={query}
+            referenceTitle={referenceTitle}
+            showDiff={!isReferenceSource && rowDiffs.hasTitleMismatch && presentSourcesCount >= 2}
+          />
           {secondarySubtitle && (
             <span className="text-[#9ca0b5] font-normal">
               {' '}
@@ -402,7 +575,7 @@ function ComparisonCell({
       </div>
 
       <div className="space-y-1">
-        <div className="text-xs text-[#8e90a6] tabular-nums flex flex-wrap items-center gap-x-1.5">
+        <div className="text-xs text-[#8e90a6] tabular-nums flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
           <span className={rowDiffs.hasDateMismatch ? 'text-amber-200/90' : undefined}>
             {dateMatches ? (
               formattedAir.toLowerCase().includes(query.trim().toLowerCase()) ? (
@@ -416,6 +589,14 @@ function ComparisonCell({
               formattedAir
             )}
           </span>
+          {dateDeltaLabel && (
+            <span
+              title="Écart de date par rapport à la première source présente"
+              className="inline-flex items-center rounded border border-amber-400/35 bg-amber-500/10 px-1 py-0 text-[10px] font-semibold text-amber-300 leading-4"
+            >
+              {dateDeltaLabel}
+            </span>
+          )}
           {ep.rating > 0 && (
             <>
               <span aria-hidden="true">·</span>
@@ -475,6 +656,18 @@ export function EpisodeComparisonList({
   forceExpandAll,
   seasonsCollapsedPreference,
   collapseEpoch,
+  overviewsExpandedPreference = false,
+  overviewsEpoch = 0,
+  activeDiffRowKey = null,
+  diffNavEpoch = 0,
+  pendingLink,
+  hasManualPairings,
+  onStartLink,
+  onCompleteLink,
+  onCancelLink,
+  onDetachCell,
+  onRestoreDetached,
+  onResetManualPairings,
   onRemoveSource,
   onRetrySource,
   onOpenSourceSettings,
@@ -486,11 +679,66 @@ export function EpisodeComparisonList({
     setManualExpanded({});
   }, [collapseEpoch, seasonsCollapsedPreference]);
 
+  // Expand season and scroll target diff row into view on navigation
+  useEffect(() => {
+    if (!activeDiffRowKey) return;
+    const ownerGroup = groupedBySeason.find(g => g.rows.some(r => r.key === activeDiffRowKey));
+    if (ownerGroup) {
+      setManualExpanded(prev =>
+        prev[ownerGroup.season] === true ? prev : { ...prev, [ownerGroup.season]: true }
+      );
+    }
+    const timer = window.setTimeout(() => {
+      const el = document.querySelector(`[data-row-key="${CSS.escape(activeDiffRowKey)}"]`);
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [activeDiffRowKey, diffNavEpoch]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const gridColsClass =
     selectedSources.length >= 3 ? 'grid-cols-1 lg:grid-cols-3' : 'grid-cols-1 lg:grid-cols-2';
 
   return (
     <div className="space-y-4" data-testid="comparison-grid">
+      {(pendingLink || hasManualPairings) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs bg-[#141418] border-[#2c2c38]">
+          {pendingLink ? (
+            <>
+              <div className="inline-flex items-center gap-2 text-[#66d9f7] min-w-0">
+                <Link2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">
+                  Association en cours : <strong className="font-semibold">{pendingLink.label}</strong> — cliquez « Associer ici » sur un épisode d&apos;une autre source.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onCancelLink}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#2c2c38] bg-[#18181f] hover:bg-[#23232e] text-[11px] font-semibold text-[#c7c9d8] hover:text-[#e6e7ef] transition-colors cursor-pointer shrink-0"
+              >
+                <X className="w-3 h-3" aria-hidden="true" />
+                <span>Annuler</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <span className="text-[#9ca0b5]">
+                Des appairages ou détachements manuels sont actifs pour cette série.
+              </span>
+              <button
+                type="button"
+                onClick={onResetManualPairings}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#2c2c38] bg-[#18181f] hover:bg-[#23232e] text-[11px] font-medium text-[#c7c9d8] hover:text-[#e6e7ef] transition-colors cursor-pointer shrink-0"
+              >
+                <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                <span>Réinitialiser les appairages</span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
       {/* Column headers & per-provider status */}
       <div className={`grid ${gridColsClass} gap-2.5`}>
         {selectedSources.map(source => {
@@ -665,12 +913,38 @@ export function EpisodeComparisonList({
                   <div className="space-y-3">
                     {rows.map(row => {
                       const diffNotes = buildDiffSummary(row.diffs);
+                      const referenceSource =
+                        selectedSources.find(s => Boolean(row.cells[s])) ?? selectedSources[0];
+                      const referenceEp = referenceSource ? row.cells[referenceSource] : null;
+                      const presentSourcesCount = selectedSources.filter(s =>
+                        Boolean(row.cells[s])
+                      ).length;
+                      const isActiveDiffRow = activeDiffRowKey === row.key;
+
                       return (
-                        <div key={row.key} className="space-y-1">
-                          {diffNotes.length > 0 && (
+                        <div
+                          key={row.key}
+                          data-row-key={row.key}
+                          data-has-diff={row.diffs.hasAnyDiff ? 'true' : 'false'}
+                          className={`space-y-1 transition-all ${
+                            isActiveDiffRow
+                              ? 'rounded-lg ring-1 ring-amber-400/70 bg-amber-500/[0.04] p-1.5 -mx-1.5'
+                              : ''
+                          }`}
+                        >
+                          {(diffNotes.length > 0 || row.isManualDetached) && (
                             <div className="flex flex-wrap items-center gap-1.5 px-1 text-[11px] text-amber-300/85 font-medium">
-                              <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
-                              <span>{diffNotes.join(' · ')}</span>
+                              {diffNotes.length > 0 && (
+                                <>
+                                  <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                  <span>{diffNotes.join(' · ')}</span>
+                                </>
+                              )}
+                              {row.isManualDetached && (
+                                <span className="inline-flex items-center rounded border border-[#2c2c38] bg-[#18181f] px-1.5 py-0 text-[10px] text-[#9ca0b5]">
+                                  Détaché manuellement
+                                </span>
+                              )}
                             </div>
                           )}
 
@@ -691,8 +965,19 @@ export function EpisodeComparisonList({
                                 syncMode={syncMode}
                                 isSourceLoading={Boolean(sourceLoading[source])}
                                 sourceError={sourceErrors[source] || ''}
-                                rowDiffs={row.diffs}
+                                row={row}
                                 matchInfo={row.matchInfoBySource?.[source]}
+                                referenceAir={referenceEp?.air ?? null}
+                                referenceTitle={referenceEp?.title ?? null}
+                                isReferenceSource={source === referenceSource}
+                                presentSourcesCount={presentSourcesCount}
+                                overviewsExpandedPreference={overviewsExpandedPreference}
+                                overviewsEpoch={overviewsEpoch}
+                                pendingLink={pendingLink}
+                                onStartLink={onStartLink}
+                                onCompleteLink={onCompleteLink}
+                                onDetachCell={onDetachCell}
+                                onRestoreDetached={onRestoreDetached}
                               />
                             ))}
                           </div>

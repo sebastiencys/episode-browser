@@ -9,6 +9,7 @@ import {
   formatDisplaySecondaryTitle,
   formatFrenchDate,
   splitHighlightSegments,
+  textMatchesSearch,
 } from './episodeSearch';
 
 const sampleEpisodes = classifyEpisodesWithFinales(
@@ -118,6 +119,28 @@ test('splitHighlightSegments splits matched substrings case-insensitively', () =
   assert.deepEqual(segments, [
     { text: 'Le dénouement de ', match: false },
     { text: 'Felina', match: true },
+  ]);
+});
+
+test('episodeMatchesQuery, textMatchesSearch, and splitHighlightSegments fold accents, apostrophes, ligatures, and dashes', () => {
+  const ep = {
+    ...sampleEpisodes[0],
+    title: 'Au cœur de l’été – Épisode 7',
+    overview: 'L’æther et le dénouement.',
+  };
+
+  assert.equal(episodeMatchesQuery(ep, "au coeur de l'ete"), true);
+  assert.equal(episodeMatchesQuery(ep, 'ete - episode'), true);
+  assert.equal(episodeMatchesQuery(ep, 'aether'), true);
+  assert.equal(textMatchesSearch(ep.overview, 'denouement'), true);
+
+  assert.deepEqual(splitHighlightSegments('Au cœur de l’été', "coeur de l'ete"), [
+    { text: 'Au ', match: false },
+    { text: 'cœur de l’été', match: true },
+  ]);
+  assert.deepEqual(splitHighlightSegments('Le dénouement', 'denouement'), [
+    { text: 'Le ', match: false },
+    { text: 'dénouement', match: true },
   ]);
 });
 

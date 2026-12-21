@@ -5,6 +5,11 @@ import type {
   NameSyncConfig,
 } from '../types/tmdb';
 import { episodeMatchesQuery } from './episodeSearch';
+import {
+  episodeDetachToken,
+  episodeStableKey,
+  type ShowManualPairings,
+} from './manualPairings';
 
 export const DEFAULT_NAME_SYNC_CONFIG: NameSyncConfig = {
   threshold: 0.72,
@@ -53,7 +58,7 @@ export interface DiffBreakdownCounts {
 }
 
 export interface EpisodeMatchInfo {
-  method: 'exact' | 'fuzzy' | 'fallback';
+  method: 'exact' | 'fuzzy' | 'fallback' | 'manual';
   score: number;
   titleSim: number;
   dateBonus: number;
@@ -69,6 +74,8 @@ export interface AlignedEpisodeRow {
   cells: Partial<Record<EpisodeSource, ClassifiedEpisode | null>>;
   diffs: EpisodeRowDiffs;
   matchInfoBySource?: Partial<Record<EpisodeSource, EpisodeMatchInfo>>;
+  manualPairingId?: string;
+  isManualDetached?: boolean;
 }
 
 export function rowMatchesDiffFilter(row: AlignedEpisodeRow, filter: DiffFilterKind): boolean {
@@ -682,6 +689,7 @@ export function alignEpisodesAcrossSources(options: {
   query: string;
   season: string;
   nameSyncConfig?: NameSyncConfig;
+  manualPairings?: ShowManualPairings | null;
 }): {
   allRowsCount: number;
   seasonScopedCount: number;
@@ -693,18 +701,140 @@ export function alignEpisodesAcrossSources(options: {
   const loadedSet = new Set(options.loadedSources);
   const activeLoaded = orderedSources.filter(s => loadedSet.has(s));
 
+  const manual = options.manualPairings;
+  const hasManualRules = Boolean(
+    manual && (manual.pairings.length > 0 || manual.detached.length > 0)
+  );
+
   let rows: AlignedEpisodeRow[];
-  if (options.syncMode === 'name') {
-    rows = buildRowsByName(
-      orderedSources,
-      options.episodesBySource,
-      activeLoaded,
-      options.nameSyncConfig
-    );
-  } else if (options.syncMode === 'date') {
-    rows = buildRowsByDate(orderedSources, options.episodesBySource, activeLoaded);
+
+  if (!hasManualRules || !manual) {
+    if (options.syncMode === 'name') {
+      rows = buildRowsByName(
+        orderedSources,
+        options.episodesBySource,
+        activeLoaded,
+        options.nameSyncConfig
+      );
+    } else if (options.syncMode === 'date') {
+      rows = buildRowsByDate(orderedSources, options.episodesBySource, activeLoaded);
+    } else {
+      rows = buildRowsByNumbering(orderedSources, options.episodesBySource, activeLoaded);
+    }
   } else {
-    rows = buildRowsByNumbering(orderedSources, options.episodesBySource, activeLoaded);
+    const detachedSet = new Set(manual.detached);
+    const episodeLookup = new Map<EpisodeSource, Map<string, ClassifiedEpisode>>();
+    for (const src of orderedSources) {
+      const map = new Map<string, ClassifiedEpisode>();
+      for (const ep of options.episodesBySource[src] || []) {
+        map.set(episodeStableKey(ep), ep);
+      }
+      episodeLookup.set(src, map);
+    }
+
+    const reservedTokens = new Set<string>();
+    const manualRows: AlignedEpisodeRow[] = [];
+
+    for (const pairing of manual.pairings) {
+      const cells: Partial<Record<EpisodeSource, ClassifiedEpisode | null>> = {};
+      const matchInfoBySource: Partial<Record<EpisodeSource, EpisodeMatchInfo>> = {};
+      let primaryEp: ClassifiedEpisode | null = null;
+      let presentCount = 0;
+
+      for (const src of orderedSources) {
+        const key = pairing.cells[src];
+        if (!key) {
+          cells[src] = null;
+          continue;
+        }
+        const token = episodeDetachToken(src, key);
+        if (reservedTokens.has(token)) {
+          cells[src] = null;
+          continue;
+        }
+        const ep = episodeLookup.get(src)?.get(key) ?? null;
+        if (ep) {
+          cells[src] = ep;
+          presentCount += 1;
+          reservedTokens.add(token);
+          if (!primaryEp) {
+            primaryEp = ep;
+          } else {
+            matchInfoBySource[src] = {
+              method: 'manual',
+              score: 1,
+              titleSim: 1,
+              dateBonus: 0,
+              numberBonus: 0,
+              matchedByDate: false,
+              matchedByNumber: false,
+            };
+          }
+        } else {
+          cells[src] = null;
+        }
+      }
+
+      if (presentCount > 0 && primaryEp) {
+        manualRows.push({
+          key: `manual-${pairing.id}`,
+          sortSeason: primaryEp.s,
+          sortEpisode: primaryEp.e,
+          cells,
+          diffs: computeRowDiffs(cells, activeLoaded),
+          matchInfoBySource:
+            Object.keys(matchInfoBySource).length > 0 ? matchInfoBySource : undefined,
+          manualPairingId: pairing.id,
+        });
+      }
+    }
+
+    const detachedRows: AlignedEpisodeRow[] = [];
+    const remainingBySource: Partial<Record<EpisodeSource, ClassifiedEpisode[]>> = {};
+
+    for (const src of orderedSources) {
+      const remaining: ClassifiedEpisode[] = [];
+      for (const ep of options.episodesBySource[src] || []) {
+        const epKey = episodeStableKey(ep);
+        const token = episodeDetachToken(src, epKey);
+        if (reservedTokens.has(token)) continue;
+        if (detachedSet.has(token)) {
+          const cells: Partial<Record<EpisodeSource, ClassifiedEpisode | null>> = {};
+          for (const s of orderedSources) {
+            cells[s] = s === src ? ep : null;
+          }
+          detachedRows.push({
+            key: `detached-${src}-${epKey}`,
+            sortSeason: ep.s,
+            sortEpisode: ep.e,
+            cells,
+            diffs: computeRowDiffs(cells, activeLoaded),
+            isManualDetached: true,
+          });
+          continue;
+        }
+        remaining.push(ep);
+      }
+      remainingBySource[src] = remaining;
+    }
+
+    let autoRows: AlignedEpisodeRow[];
+    if (options.syncMode === 'name') {
+      autoRows = buildRowsByName(
+        orderedSources,
+        remainingBySource,
+        activeLoaded,
+        options.nameSyncConfig
+      );
+    } else if (options.syncMode === 'date') {
+      autoRows = buildRowsByDate(orderedSources, remainingBySource, activeLoaded);
+    } else {
+      autoRows = buildRowsByNumbering(orderedSources, remainingBySource, activeLoaded);
+    }
+
+    rows = [...manualRows, ...detachedRows, ...autoRows].sort(
+      (a, b) => a.sortSeason - b.sortSeason || a.sortEpisode - b.sortEpisode
+    );
   }
 
   const seasonScoped =

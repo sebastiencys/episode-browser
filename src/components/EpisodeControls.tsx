@@ -3,9 +3,12 @@ import {
   AlertTriangle,
   ArrowLeftRight,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Database,
   Download,
+  FileText,
   Search,
   X,
 } from 'lucide-react';
@@ -35,6 +38,8 @@ interface EpisodeControlsProps {
   seasonsCollapsedPreference: boolean;
   onExpandAll: () => void;
   onCollapseAll: () => void;
+  overviewsExpandedPreference: boolean;
+  onToggleOverviews: () => void;
   countLabel: string;
   selectedSources: EpisodeSource[];
   onToggleSource: (source: EpisodeSource) => void;
@@ -52,6 +57,9 @@ interface EpisodeControlsProps {
   onDiffFilterChange: (next: DiffFilterKind) => void;
   diffBreakdown: DiffBreakdownCounts;
   diffRowsCount: number;
+  diffNavCount: number;
+  activeDiffIndex: number;
+  onNavigateDiff: (direction: 'prev' | 'next') => void;
   canExportCsv: boolean;
   onExportCsv: () => void;
   onCopyMarkdown: () => Promise<boolean>;
@@ -101,6 +109,8 @@ export function EpisodeControls({
   seasonsCollapsedPreference,
   onExpandAll,
   onCollapseAll,
+  overviewsExpandedPreference,
+  onToggleOverviews,
   countLabel,
   selectedSources,
   onToggleSource,
@@ -118,6 +128,9 @@ export function EpisodeControls({
   onDiffFilterChange,
   diffBreakdown,
   diffRowsCount,
+  diffNavCount,
+  activeDiffIndex,
+  onNavigateDiff,
   canExportCsv,
   onExportCsv,
   onCopyMarkdown,
@@ -358,20 +371,52 @@ export function EpisodeControls({
         )}
 
         {isComparisonMode && (
-          <button
-            type="button"
-            onClick={onToggleOnlyDiffs}
-            aria-pressed={onlyDiffs}
-            title="Afficher uniquement les lignes présentant une différence entre providers"
-            className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
-              onlyDiffs
-                ? 'bg-amber-500/15 border-amber-400/70 text-amber-300'
-                : 'bg-[#141418] border-[#2c2c38] text-[#c7c9d8] hover:bg-[#1e1e26]'
-            }`}
-          >
-            <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>Écarts ({diffRowsCount})</span>
-          </button>
+          <div className="inline-flex items-center gap-1">
+            <button
+              type="button"
+              onClick={onToggleOnlyDiffs}
+              aria-pressed={onlyDiffs}
+              title="Afficher uniquement les lignes présentant une différence entre providers"
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
+                onlyDiffs
+                  ? 'bg-amber-500/15 border-amber-400/70 text-amber-300'
+                  : 'bg-[#141418] border-[#2c2c38] text-[#c7c9d8] hover:bg-[#1e1e26]'
+              }`}
+            >
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>Écarts ({diffRowsCount})</span>
+            </button>
+
+            {diffNavCount > 0 && (
+              <div
+                className="inline-flex items-center rounded-lg border border-[#2c2c38] bg-[#141418] overflow-hidden"
+                role="group"
+                aria-label="Naviguer entre les écarts"
+              >
+                <button
+                  type="button"
+                  onClick={() => onNavigateDiff('prev')}
+                  aria-label="Écart précédent"
+                  title="Écart précédent (Alt+↑ ou K)"
+                  className="p-2 text-[#a9abc0] hover:text-[#f1f2f7] hover:bg-[#1f1f2a] transition-colors cursor-pointer"
+                >
+                  <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+                <span className="px-1.5 text-[11px] text-[#9ca0b5] tabular-nums select-none">
+                  {activeDiffIndex >= 0 ? `${activeDiffIndex + 1}/${diffNavCount}` : `—/${diffNavCount}`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onNavigateDiff('next')}
+                  aria-label="Écart suivant"
+                  title="Écart suivant (Alt+↓ ou J)"
+                  className="p-2 text-[#a9abc0] hover:text-[#f1f2f7] hover:bg-[#1f1f2a] transition-colors cursor-pointer"
+                >
+                  <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            )}
+          </div>
         )}
 
         {canExportCsv && (
@@ -414,6 +459,24 @@ export function EpisodeControls({
         )}
 
         <div className="inline-flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onToggleOverviews}
+            aria-pressed={overviewsExpandedPreference}
+            title={
+              overviewsExpandedPreference
+                ? 'Masquer tous les résumés'
+                : 'Afficher tous les résumés'
+            }
+            className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              overviewsExpandedPreference
+                ? 'bg-[#1a1a22] border-[#01b4e4] text-[#5cd4f4]'
+                : 'bg-[#141418] border-[#2c2c38] text-[#c7c9d8] hover:bg-[#1e1e26]'
+            }`}
+          >
+            <FileText className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Résumés</span>
+          </button>
           <button
             type="button"
             onClick={onExpandAll}

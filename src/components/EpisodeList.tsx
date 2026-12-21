@@ -18,6 +18,7 @@ import {
   formatDisplaySecondaryTitle,
   formatFrenchDate,
   splitHighlightSegments,
+  textMatchesSearch,
 } from '../utils/episodeSearch';
 import { getFinaleLabel } from '../utils/finaleDetector';
 import {
@@ -37,6 +38,8 @@ interface EpisodeListProps {
   forceExpandAll: boolean;
   seasonsCollapsedPreference: boolean;
   collapseEpoch: number;
+  overviewsExpandedPreference?: boolean;
+  overviewsEpoch?: number;
   isLoadingSource?: boolean;
   sourceError?: string;
   onOpenSourceSettings?: () => void;
@@ -197,6 +200,8 @@ function EpisodeRow({
   providerPrimaryLanguage,
   ep,
   query,
+  overviewsExpandedPreference = false,
+  overviewsEpoch = 0,
 }: {
   showId: number;
   activeSource: EpisodeSource;
@@ -205,6 +210,8 @@ function EpisodeRow({
   providerPrimaryLanguage: TitleLanguage;
   ep: ClassifiedEpisode;
   query: string;
+  overviewsExpandedPreference?: boolean;
+  overviewsEpoch?: number;
 }) {
   const epTitle = ep.title || `Épisode ${ep.e}`;
   const secondarySubtitle = formatDisplaySecondaryTitle(
@@ -213,17 +220,18 @@ function EpisodeRow({
     ep.language,
     ep.secondaryLanguage
   );
-  const overviewMatches = Boolean(
-    query && ep.overview && ep.overview.toLowerCase().includes(query.toLowerCase())
-  );
+  const overviewMatches = Boolean(query && textMatchesSearch(ep.overview, query));
   const titleMatches = Boolean(
     query &&
-      ((ep.title && ep.title.toLowerCase().includes(query.toLowerCase())) ||
-        (secondarySubtitle && secondarySubtitle.toLowerCase().includes(query.toLowerCase())))
+      (textMatchesSearch(ep.title, query) || textMatchesSearch(secondarySubtitle, query))
   );
   const dateMatches = Boolean(query && episodeMatchesDate(ep.air, query));
 
-  const [showOverview, setShowOverview] = useState(overviewMatches);
+  const [showOverview, setShowOverview] = useState(overviewsExpandedPreference || overviewMatches);
+
+  useEffect(() => {
+    setShowOverview(overviewsExpandedPreference || overviewMatches);
+  }, [overviewsEpoch, overviewsExpandedPreference]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (overviewMatches) {
@@ -381,6 +389,8 @@ export function EpisodeList({
   forceExpandAll,
   seasonsCollapsedPreference,
   collapseEpoch,
+  overviewsExpandedPreference = false,
+  overviewsEpoch = 0,
   isLoadingSource = false,
   sourceError = '',
   onOpenSourceSettings,
@@ -537,6 +547,8 @@ export function EpisodeList({
                     providerPrimaryLanguage={providerPrimaryLanguage}
                     ep={ep}
                     query={query}
+                    overviewsExpandedPreference={overviewsExpandedPreference}
+                    overviewsEpoch={overviewsEpoch}
                   />
                 ))}
               </div>

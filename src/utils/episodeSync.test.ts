@@ -623,6 +623,41 @@ test('countDiffBreakdown and rowMatchesDiffFilter track categories while keeping
   assert.equal(result.filteredRows.filter(r => rowMatchesDiffFilter(r, 'missing')).length, 1);
 });
 
+test('alignEpisodesAcrossSources applies manualPairings and isolates detached episodes', () => {
+  const tmdb = [
+    makeEp(1, 1, 'Alpha', '2020-01-01'),
+    makeEp(1, 2, 'Beta', '2020-01-08'),
+  ];
+  const tvdb = [
+    makeEp(1, 1, 'Alpha TVDB', '2020-01-01'),
+    makeEp(1, 2, 'Beta TVDB', '2020-01-08'),
+  ];
 
+  const result = alignEpisodesAcrossSources({
+    sources: ['tmdb', 'tvdb'],
+    episodesBySource: { tmdb, tvdb },
+    loadedSources: ['tmdb', 'tvdb'],
+    syncMode: 'numbering',
+    query: '',
+    season: 'all',
+    manualPairings: {
+      pairings: [{ id: 'tmdb:1:1|tvdb:1:2', cells: { tmdb: '1:1', tvdb: '1:2' } }],
+      detached: ['tvdb:1:1'],
+    },
+  });
 
+  const manualRow = result.filteredRows.find(r => r.manualPairingId === 'tmdb:1:1|tvdb:1:2');
+  assert.ok(manualRow);
+  assert.equal(manualRow.cells.tmdb?.title, 'Alpha');
+  assert.equal(manualRow.cells.tvdb?.title, 'Beta TVDB');
+  assert.equal(manualRow.matchInfoBySource?.tvdb?.method, 'manual');
 
+  const detachedRow = result.filteredRows.find(r => r.isManualDetached);
+  assert.ok(detachedRow);
+  assert.equal(detachedRow.cells.tmdb, null);
+  assert.equal(detachedRow.cells.tvdb?.title, 'Alpha TVDB');
+
+  const tmdbBetaRow = result.filteredRows.find(r => r.cells.tmdb?.title === 'Beta');
+  assert.ok(tmdbBetaRow);
+  assert.equal(tmdbBetaRow.cells.tvdb, null);
+});

@@ -1,6 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
-  ArrowLeft,
   Check,
   ExternalLink,
   Film,
@@ -55,7 +54,6 @@ interface ShowHeaderCardProps {
   sourceLanguages: Partial<Record<EpisodeSource, TitleLanguage>>;
   sourceSecondaryLanguages: Partial<Record<EpisodeSource, TitleLanguage>>;
   tvdbSeasonType: TvdbSeasonType;
-  onBack: () => void;
 }
 
 const TVDB_ORDER_LABELS: Record<TvdbSeasonType, string> = {
@@ -81,7 +79,6 @@ export function ShowHeaderCard({
   sourceLanguages,
   sourceSecondaryLanguages,
   tvdbSeasonType,
-  onBack,
 }: ShowHeaderCardProps) {
   const [posterFailed, setPosterFailed] = useState(false);
   const [isEditingIds, setIsEditingIds] = useState(false);
@@ -350,15 +347,6 @@ export function ShowHeaderCard({
                     <span className="hidden sm:inline">Lien</span>
                   </>
                 )}
-              </button>
-
-              <button
-                type="button"
-                onClick={onBack}
-                className="inline-flex items-center gap-1.5 bg-[#20202a] hover:bg-[#2a2a36] border border-[#323240] text-[#e6e7ef] text-xs font-semibold px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Retour</span>
               </button>
             </div>
           </div>

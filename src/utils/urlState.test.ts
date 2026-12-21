@@ -8,7 +8,7 @@ test('parseAppUrlState parses valid show query parameters and ignores invalid va
   assert.deepEqual(parseAppUrlState('?tv=0'), { tvId: null });
 
   const parsed = parseAppUrlState(
-    '?tv=1396&sources=tmdb,tvdb,imdb,unknown&sync=name&order=dvd&season=3&diffs=1'
+    '?tv=1396&sources=tmdb,tvdb,imdb,unknown&sync=name&order=dvd&season=3&s0=1&diffs=1&diff=date&q=%20felina%20'
   );
   assert.deepEqual(parsed, {
     tvId: 1396,
@@ -16,18 +16,29 @@ test('parseAppUrlState parses valid show query parameters and ignores invalid va
     syncMode: 'name',
     tvdbSeasonType: 'dvd',
     season: '3',
+    includeSpecials: true,
     onlyDiffs: true,
+    diffFilter: 'date',
+    query: 'felina',
   });
 
-  const minimal = parseAppUrlState('?tv=258266&sync=invalid&order=weird&season=all&diffs=0');
+  const minimal = parseAppUrlState('?tv=258266&sync=invalid&order=weird&season=all&diffs=0&diff=bad&q=%20');
   assert.deepEqual(minimal, {
     tvId: 258266,
     sources: undefined,
     syncMode: undefined,
     tvdbSeasonType: undefined,
     season: undefined,
+    includeSpecials: undefined,
     onlyDiffs: false,
+    diffFilter: undefined,
+    query: undefined,
   });
+
+  // Providing diff=<kind> implicitly enables onlyDiffs
+  const diffImplicit = parseAppUrlState('?tv=1396&diff=missing');
+  assert.equal(diffImplicit.onlyDiffs, true);
+  assert.equal(diffImplicit.diffFilter, 'missing');
 });
 
 test('buildAppUrlSearch omits redundant single-source flags and preserves shareable params', () => {
@@ -41,6 +52,7 @@ test('buildAppUrlSearch omits redundant single-source flags and preserves sharea
       tvdbSeasonType: 'dvd',
       season: 'all',
       onlyDiffs: true,
+      diffFilter: 'date',
     }),
     '?tv=1396&sources=tmdb'
   );
@@ -52,14 +64,18 @@ test('buildAppUrlSearch omits redundant single-source flags and preserves sharea
       syncMode: 'date',
       tvdbSeasonType: 'absolute',
       season: '2',
+      includeSpecials: true,
       onlyDiffs: true,
+      diffFilter: 'title',
+      query: '  coeur  ',
     }),
-    '?tv=1396&sources=tmdb%2Ctvdb&sync=date&order=absolute&season=2&diffs=1'
+    '?tv=1396&sources=tmdb%2Ctvdb&sync=date&order=absolute&season=2&s0=1&diffs=1&diff=title&q=coeur'
   );
 
   assert.equal(parseAppUrlState('?tv=1396&season=0').season, '0');
+  assert.equal(parseAppUrlState('?tv=1396&season=0').includeSpecials, true);
   assert.equal(
-    buildAppUrlSearch({ tvId: 1396, sources: ['tmdb'], season: '0' }),
+    buildAppUrlSearch({ tvId: 1396, sources: ['tmdb'], season: '0', includeSpecials: true }),
     '?tv=1396&sources=tmdb&season=0'
   );
 });

@@ -6,15 +6,16 @@ Explorateur et comparateur d'épisodes de séries TV permettant d'afficher côte
 
 - Recherche de séries avec autocomplétion (tolérante aux accents et caractères spéciaux, filtrage local et cache) et ouverture directe via un lien ou identifiant TMDB (`tv/<id>`).
 - Repli automatique sur la recherche de films TMDB (liens externes uniquement) lorsqu'aucune série ne correspond.
-- Comparaison de 1 à 3 sources simultanées (**TMDB**, **TVDB**, **IMDb / OMDb**) avec choix de l'ordre TVDB (`default`, `official`, `dvd`, `absolute`), filtre **Écarts** déclinable par type (**Absent**, **Numéro**, **Date**, **Final**, **Titre**) et bouton **S0** optionnel pour afficher la **Saison 0 (Spéciaux)** sur TMDB et TVDB.
-- Liens partageables et historique de navigation (`?tv=<id>&sources=...&sync=...&order=...&season=...&diffs=1`).
-- Synchronisation par **numérotation**, **nom** (seuil `40`–`95 %`, bonus jusqu'à `100 %` par pas de `5 %`, passe de rattrapage `2×` et détail du score d'appairage affiché sur les épisodes) ou **date**.
+- Comparaison de 1 à 3 sources simultanées (**TMDB**, **TVDB**, **IMDb / OMDb**) avec choix de l'ordre TVDB (`default`, `official`, `dvd`, `absolute`), filtre **Écarts** déclinable par type (**Absent**, **Numéro**, **Date**, **Final**, **Titre**), aides visuelles (écarts en jours `+7 j` / `-2 j`, soulignement des mots divergents) et bouton **S0** optionnel pour afficher la **Saison 0 (Spéciaux)** sur TMDB et TVDB.
+- Recherche d'épisodes tolérante aux accents, apostrophes typographiques, ligatures (`œ`/`æ`) et tirets, avec surlignage fidèle au texte original et bouton **Résumés** pour déplier/replier tous les synopsis en un clic.
+- Liens partageables et historique de navigation complets (`?tv=<id>&sources=...&sync=...&order=...&season=...&s0=1&diffs=1&diff=...&q=...`).
+- Synchronisation par **numérotation**, **nom** (seuil `40`–`95 %`, bonus jusqu'à `100 %` par pas de `5 %`, passe de rattrapage `2×` et détail du score d'appairage affiché sur les épisodes) ou **date**, avec **appairage / détachement manuel** persistant par série (**Associer**, **Associer ici**, **Détacher**, **Réactiver auto**, **Réinitialiser les appairages**).
 - Langue principale et langue secondaire configurables par code BCP-47.
 - Modification / ajout manuel des identifiants **TVDB** et **IMDb** par série (mémorisés dans `localStorage`), avec champ de recherche éditable, suggestion automatique via les API **TVDB** et **OMDb / IMDb** et application en 1 clic.
 - Détection des finales de mi-saison, de saison et de série.
 - Gestion automatique des erreurs HTTP `429` (`Retry-After` avec nouvelles tentatives) sur **TMDB**, **TVDB** et **OMDb**, avec messages d'erreur détaillés.
-- Export / import de sauvegarde **JSON** (préférences, séries/genres épinglés, historique et IDs manuels, sans jamais inclure les clés API), export **CSV** et copie **Markdown** (**MD**) de la vue courante.
-- Raccourcis clavier (`/` ou `Ctrl/Cmd+K` pour rechercher, `Échap` pour fermer **Paramètres** ou **IDs externes**).
+- Export / import de sauvegarde **JSON** (préférences, séries/genres épinglés, historique, IDs manuels et appairages manuels, sans jamais inclure les clés API), export **CSV** et copie **Markdown** (**MD**) de la vue courante.
+- Raccourcis clavier (`/` ou `Ctrl/Cmd+K` pour rechercher, `Alt+↓`/`Alt+↑` ou `J`/`K` pour naviguer d'un écart à l'autre, `Échap` pour annuler un appairage en cours ou fermer **Paramètres** / **IDs externes**).
 - Historique local des recherches et séries récentes, épinglage des séries et des genres.
 
 ## Prérequis et installation

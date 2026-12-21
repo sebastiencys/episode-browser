@@ -20,6 +20,12 @@ test('backup payload round-trip sanitizes preferences and never requires API key
     pinnedGenres: ['Drame'],
     recentSearches: ['Breaking Bad'],
     manualExternalIds: { '258266': { tvdb_id: 444444, imdb_id: 'tt1234567' } },
+    manualPairings: {
+      '258266': {
+        pairings: [{ id: 'tmdb:2:1|tvdb:2:2', cells: { tmdb: '2:1', tvdb: '2:2' } }],
+        detached: ['tvdb:2:1'],
+      },
+    },
   });
 
   assert.equal(payload.version, BACKUP_SCHEMA_VERSION);
@@ -35,6 +41,12 @@ test('backup payload round-trip sanitizes preferences and never requires API key
   assert.deepEqual(parsed.payload?.pinnedShows, [1396, 258266]);
   assert.deepEqual(parsed.payload?.manualExternalIds, {
     '258266': { tvdb_id: 444444, imdb_id: 'tt1234567' },
+  });
+  assert.deepEqual(parsed.payload?.manualPairings, {
+    '258266': {
+      pairings: [{ id: 'tmdb:2:1|tvdb:2:2', cells: { tmdb: '2:1', tvdb: '2:2' } }],
+      detached: ['tvdb:2:1'],
+    },
   });
 
   assert.ok(parseAppBackupPayload('{invalid').error);

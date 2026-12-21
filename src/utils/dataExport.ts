@@ -10,6 +10,10 @@ import {
   type ManualExternalIdsMap,
   sanitizeManualExternalIdsMap,
 } from './externalIdOverrides';
+import {
+  type ManualPairingsMap,
+  sanitizeManualPairingsMap,
+} from './manualPairings';
 import { normalizeLocaleCode } from './localeLanguages';
 import type { AlignedSeasonGroup } from './episodeSync';
 
@@ -29,6 +33,7 @@ export interface AppBackupPayload {
   recentSearches?: string[];
   recentShows?: RecentShowEntry[];
   manualExternalIds?: ManualExternalIdsMap;
+  manualPairings?: ManualPairingsMap;
 }
 
 export function buildAppBackupPayload(data: Omit<AppBackupPayload, 'version' | 'exportedAt'>): AppBackupPayload {
@@ -127,6 +132,10 @@ export function parseAppBackupPayload(
   }
   if (obj.manualExternalIds && typeof obj.manualExternalIds === 'object') {
     out.manualExternalIds = sanitizeManualExternalIdsMap(obj.manualExternalIds);
+    recognizedKeys += 1;
+  }
+  if (obj.manualPairings && typeof obj.manualPairings === 'object') {
+    out.manualPairings = sanitizeManualPairingsMap(obj.manualPairings);
     recognizedKeys += 1;
   }
 

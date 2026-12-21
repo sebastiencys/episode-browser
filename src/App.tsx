@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { EpisodeComparisonList } from './components/EpisodeComparisonList';
+import { EpisodeComparisonList, type PendingManualLink } from './components/EpisodeComparisonList';
 import { EpisodeControls } from './components/EpisodeControls';
 import { EpisodeList } from './components/EpisodeList';
 import { Header } from './components/Header';
@@ -64,6 +64,14 @@ import {
   mergeExternalIds,
   sanitizeManualExternalIdsMap,
 } from './utils/externalIdOverrides';
+import {
+  detachEpisodeFromRow,
+  episodeStableKey,
+  restoreEpisodeAutoMatch,
+  sanitizeManualPairingsMap,
+  upsertManualPairing,
+  type ManualPairingsMap,
+} from './utils/manualPairings';
 import { parseTmdbInput } from './utils/tmdbInputParser';
 import {
   buildAppUrlSearch,
@@ -87,6 +95,7 @@ const NAME_SYNC_CONFIG_KEY = 'tmdb_name_sync_config';
 const DEFAULT_SOURCES_KEY = 'tmdb_default_sources';
 const DEFAULT_SYNC_MODE_KEY = 'tmdb_default_sync_mode';
 const MANUAL_EXTERNAL_IDS_KEY = 'tmdb_manual_external_ids';
+const MANUAL_PAIRINGS_KEY = 'tmdb_manual_pairings';
 
 const MAX_RECENT_SEARCHES = 8;
 const MAX_DETAILED_SHOWS = 24;
@@ -243,6 +252,13 @@ export default function App() {
     val => JSON.stringify(sanitizeManualExternalIdsMap(val))
   );
 
+  const [manualPairings, setManualPairings] = useLocalStorageState<ManualPairingsMap>(
+    MANUAL_PAIRINGS_KEY,
+    {},
+    raw => sanitizeManualPairingsMap(JSON.parse(raw)),
+    val => JSON.stringify(sanitizeManualPairingsMap(val))
+  );
+
   const [serverSourcesStatus, setServerSourcesStatus] = useState<ServerSourcesStatus>({
     tmdbConfiguredOnServer: false,
     tvdbConfiguredOnServer: false,
@@ -291,11 +307,20 @@ export default function App() {
   const [onlyDiffs, setOnlyDiffs] = useState(false);
   const [diffFilter, setDiffFilter] = useState<DiffFilterKind>('all');
   const [collapseEpoch, setCollapseEpoch] = useState(0);
+  const [overviewsExpandedPreference, setOverviewsExpandedPreference] = useState(false);
+  const [overviewsEpoch, setOverviewsEpoch] = useState(0);
+  const [pendingLink, setPendingLink] = useState<PendingManualLink | null>(null);
+  const [activeDiffRowKey, setActiveDiffRowKey] = useState<string | null>(null);
+  const [diffNavEpoch, setDiffNavEpoch] = useState(0);
 
-  // Global keyboard shortcuts: / or Ctrl/Cmd+K focuses search; Escape closes Paramètres
+  // Escape handler kept separate so it stays lightweight even when diff navigation updates
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (pendingLink) {
+          setPendingLink(null);
+          return;
+        }
         setShowSourceSettings(prev => (prev ? false : prev));
         return;
       }
@@ -325,7 +350,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [pendingLink]);
 
   useEffect(() => {
     fetchServerSourcesStatus()
@@ -406,7 +431,11 @@ export default function App() {
       const nextOrder = urlOverrides?.tvdbSeasonType ?? 'default';
       const nextSeason = urlOverrides?.season ?? 'all';
       const nextOnlyDiffs = urlOverrides?.onlyDiffs ?? false;
-      const nextIncludeSpecials = nextSeason === '0';
+      const nextDiffFilter: DiffFilterKind = nextOnlyDiffs
+        ? (urlOverrides?.diffFilter ?? 'all')
+        : 'all';
+      const nextQuery = urlOverrides?.query ?? '';
+      const nextIncludeSpecials = nextSeason === '0' || Boolean(urlOverrides?.includeSpecials);
 
       addRecentShow(showWithLang);
       activeShowIdRef.current = showWithLang.id;
@@ -426,11 +455,13 @@ export default function App() {
       setTvdbSeasonType(nextOrder);
       setSourceErrors({});
       setSourceLoading({});
-      setEpQuery('');
+      setEpQuery(nextQuery);
       setSelectedSeason(nextSeason);
       setIncludeSpecials(nextIncludeSpecials);
       setOnlyDiffs(nextOnlyDiffs);
-      setDiffFilter('all');
+      setDiffFilter(nextDiffFilter);
+      setPendingLink(null);
+      setActiveDiffRowKey(null);
       setSearchResults([]);
       setMovieFallbackResults([]);
       setHasSearched(false);
@@ -443,7 +474,10 @@ export default function App() {
           syncMode: nextSyncMode,
           tvdbSeasonType: nextOrder,
           season: nextSeason,
+          includeSpecials: nextIncludeSpecials,
           onlyDiffs: nextOnlyDiffs,
+          diffFilter: nextDiffFilter,
+          query: nextQuery,
         });
         const targetUrl = `${window.location.pathname}${nextSearch}`;
         if (skipNextHistoryPushRef.current) {
@@ -481,7 +515,8 @@ export default function App() {
 
       setIsLoadingShow(true);
       try {
-        const loadSpecials = options?.urlOverrides?.season === '0';
+        const loadSpecials =
+          options?.urlOverrides?.season === '0' || Boolean(options?.urlOverrides?.includeSpecials);
         const { show, episodes } = await fetchTmdbShowWithEpisodes(
           id,
           apiKey,
@@ -595,6 +630,8 @@ export default function App() {
       setIncludeSpecials(false);
       setOnlyDiffs(false);
       setDiffFilter('all');
+      setPendingLink(null);
+      setActiveDiffRowKey(null);
       setErrorMsg('');
       if (!fromHistory && typeof window !== 'undefined' && window.location.search) {
         window.history.pushState({}, '', window.location.pathname);
@@ -837,7 +874,10 @@ export default function App() {
       syncMode,
       tvdbSeasonType,
       season: selectedSeason,
+      includeSpecials,
       onlyDiffs,
+      diffFilter,
+      query: epQuery,
     });
     if (window.location.search !== nextSearch) {
       window.history.replaceState(
@@ -846,7 +886,17 @@ export default function App() {
         `${window.location.pathname}${nextSearch}`
       );
     }
-  }, [activeShow, onlyDiffs, selectedSeason, selectedSources, syncMode, tvdbSeasonType]);
+  }, [
+    activeShow,
+    diffFilter,
+    epQuery,
+    includeSpecials,
+    onlyDiffs,
+    selectedSeason,
+    selectedSources,
+    syncMode,
+    tvdbSeasonType,
+  ]);
 
   // Handle browser Back/Forward navigation
   useEffect(() => {
@@ -866,8 +916,17 @@ export default function App() {
       if (parsed.sources) setSelectedSources(parsed.sources);
       if (parsed.syncMode) setSyncMode(parsed.syncMode);
       if (parsed.tvdbSeasonType) setTvdbSeasonType(parsed.tvdbSeasonType);
-      setSelectedSeason(parsed.season ?? 'all');
-      setOnlyDiffs(parsed.onlyDiffs ?? false);
+      const nextSeason = parsed.season ?? 'all';
+      setSelectedSeason(nextSeason);
+      if (parsed.includeSpecials !== undefined || nextSeason === '0') {
+        setIncludeSpecials(nextSeason === '0' || Boolean(parsed.includeSpecials));
+      }
+      const nextOnlyDiffs = parsed.onlyDiffs ?? false;
+      setOnlyDiffs(nextOnlyDiffs);
+      setDiffFilter(nextOnlyDiffs ? (parsed.diffFilter ?? 'all') : 'all');
+      setEpQuery(parsed.query ?? '');
+      setPendingLink(null);
+      setActiveDiffRowKey(null);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -942,6 +1001,7 @@ export default function App() {
         const exists = prev.includes(source);
         if (exists) {
           if (prev.length <= 1) return prev;
+          setPendingLink(cur => (cur?.source === source ? null : cur));
           return prev.filter(item => item !== source);
         }
         return sortSourcesCanonical([...prev, source]);
@@ -956,6 +1016,7 @@ export default function App() {
   const handleRemoveSource = useCallback((source: EpisodeSource) => {
     setSelectedSources(prev => {
       if (prev.length <= 1) return prev;
+      setPendingLink(cur => (cur?.source === source ? null : cur));
       return prev.filter(item => item !== source);
     });
   }, []);
@@ -1218,6 +1279,80 @@ export default function App() {
     [epQuery, selectedSeason, singleSourceEpisodes]
   );
 
+  const activeManualPairings = useMemo(
+    () => (activeShow ? manualPairings[String(activeShow.id)] || null : null),
+    [activeShow, manualPairings]
+  );
+
+  const hasManualPairings = Boolean(
+    activeManualPairings &&
+      (activeManualPairings.pairings.length > 0 || activeManualPairings.detached.length > 0)
+  );
+
+  const updateActiveShowManualPairings = useCallback(
+    (updater: (current: typeof activeManualPairings) => NonNullable<typeof activeManualPairings>) => {
+      if (!activeShow) return;
+      const showKey = String(activeShow.id);
+      setManualPairings(prev => {
+        const nextShow = updater(prev[showKey] || null);
+        const updated = { ...prev };
+        if (nextShow.pairings.length > 0 || nextShow.detached.length > 0) {
+          updated[showKey] = nextShow;
+        } else {
+          delete updated[showKey];
+        }
+        return updated;
+      });
+    },
+    [activeShow, setManualPairings]
+  );
+
+  const handleCompleteLink = useCallback(
+    (target: { source: EpisodeSource; epKey: string }) => {
+      if (!pendingLink || pendingLink.source === target.source) {
+        setPendingLink(null);
+        return;
+      }
+      updateActiveShowManualPairings(current =>
+        upsertManualPairing(current ?? undefined, { source: pendingLink.source, epKey: pendingLink.epKey }, target)
+      );
+      setPendingLink(null);
+    },
+    [pendingLink, updateActiveShowManualPairings]
+  );
+
+  const handleDetachCell = useCallback(
+    (row: { cells: Partial<Record<EpisodeSource, ClassifiedEpisode | null>> }, source: EpisodeSource, ep: ClassifiedEpisode) => {
+      const epKey = episodeStableKey(ep);
+      updateActiveShowManualPairings(current =>
+        detachEpisodeFromRow(current ?? undefined, row.cells, source, epKey)
+      );
+      setPendingLink(cur => (cur && cur.source === source && cur.epKey === epKey ? null : cur));
+    },
+    [updateActiveShowManualPairings]
+  );
+
+  const handleRestoreDetached = useCallback(
+    (source: EpisodeSource, ep: ClassifiedEpisode) => {
+      updateActiveShowManualPairings(current =>
+        restoreEpisodeAutoMatch(current ?? undefined, source, episodeStableKey(ep))
+      );
+    },
+    [updateActiveShowManualPairings]
+  );
+
+  const handleResetManualPairings = useCallback(() => {
+    if (!activeShow) return;
+    const showKey = String(activeShow.id);
+    setPendingLink(null);
+    setManualPairings(prev => {
+      if (!prev[showKey]) return prev;
+      const next = { ...prev };
+      delete next[showKey];
+      return next;
+    });
+  }, [activeShow, setManualPairings]);
+
   const comparisonResult = useMemo(
     () =>
       alignEpisodesAcrossSources({
@@ -1228,8 +1363,10 @@ export default function App() {
         query: epQuery,
         season: selectedSeason,
         nameSyncConfig,
+        manualPairings: activeManualPairings,
       }),
     [
+      activeManualPairings,
       epQuery,
       episodesBySource,
       loadedSources,
@@ -1260,6 +1397,81 @@ export default function App() {
     [displayedComparisonGroups]
   );
 
+  const diffNavRowKeys = useMemo(() => {
+    if (isSingleMode || loadedSources.length < 2) return [];
+    const keys: string[] = [];
+    for (const group of displayedComparisonGroups) {
+      for (const row of group.rows) {
+        if (onlyDiffs || row.diffs.hasAnyDiff) {
+          keys.push(row.key);
+        }
+      }
+    }
+    return keys;
+  }, [displayedComparisonGroups, isSingleMode, loadedSources.length, onlyDiffs]);
+
+  const activeDiffIndex = useMemo(() => {
+    if (!activeDiffRowKey) return -1;
+    return diffNavRowKeys.indexOf(activeDiffRowKey);
+  }, [activeDiffRowKey, diffNavRowKeys]);
+
+  const handleNavigateDiff = useCallback(
+    (direction: 'prev' | 'next') => {
+      if (diffNavRowKeys.length === 0) return;
+      let nextIndex: number;
+      if (activeDiffIndex === -1) {
+        nextIndex = direction === 'next' ? 0 : diffNavRowKeys.length - 1;
+      } else if (direction === 'next') {
+        nextIndex = (activeDiffIndex + 1) % diffNavRowKeys.length;
+      } else {
+        nextIndex = (activeDiffIndex - 1 + diffNavRowKeys.length) % diffNavRowKeys.length;
+      }
+      setActiveDiffRowKey(diffNavRowKeys[nextIndex]);
+      setDiffNavEpoch(e => e + 1);
+    },
+    [activeDiffIndex, diffNavRowKeys]
+  );
+
+  // Keyboard shortcuts for navigating between diffs: Alt+ArrowDown/Up or bare J/K
+  useEffect(() => {
+    if (!activeShow || isSingleMode || diffNavRowKeys.length === 0 || showSourceSettings) {
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          handleNavigateDiff('next');
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          handleNavigateDiff('prev');
+          return;
+        }
+      }
+      const target = e.target as HTMLElement | null;
+      const isEditable = Boolean(
+        target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable)
+      );
+      if (isEditable || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      const lower = e.key.toLowerCase();
+      if (lower === 'j') {
+        e.preventDefault();
+        handleNavigateDiff('next');
+      } else if (lower === 'k') {
+        e.preventDefault();
+        handleNavigateDiff('prev');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeShow, diffNavRowKeys.length, handleNavigateDiff, isSingleMode, showSourceSettings]);
+
   const shareUrl = useMemo(() => {
     if (!activeShow || typeof window === 'undefined') return '';
     const search = buildAppUrlSearch({
@@ -1268,10 +1480,23 @@ export default function App() {
       syncMode,
       tvdbSeasonType,
       season: selectedSeason,
+      includeSpecials,
       onlyDiffs,
+      diffFilter,
+      query: epQuery,
     });
     return `${window.location.origin}${window.location.pathname}${search}`;
-  }, [activeShow, onlyDiffs, selectedSeason, selectedSources, syncMode, tvdbSeasonType]);
+  }, [
+    activeShow,
+    diffFilter,
+    epQuery,
+    includeSpecials,
+    onlyDiffs,
+    selectedSeason,
+    selectedSources,
+    syncMode,
+    tvdbSeasonType,
+  ]);
 
   const handleExportBackup = useCallback(() => {
     const payload = buildAppBackupPayload({
@@ -1286,6 +1511,7 @@ export default function App() {
       recentSearches,
       recentShows,
       manualExternalIds,
+      manualPairings,
     });
     const dateStamp = new Date().toISOString().slice(0, 10);
     triggerTextDownload(
@@ -1297,6 +1523,7 @@ export default function App() {
     defaultSources,
     defaultSyncMode,
     manualExternalIds,
+    manualPairings,
     nameSyncConfig,
     pinnedGenres,
     pinnedShows,
@@ -1328,12 +1555,16 @@ export default function App() {
       if (payload.manualExternalIds !== undefined) {
         setManualExternalIds(payload.manualExternalIds);
       }
+      if (payload.manualPairings !== undefined) {
+        setManualPairings(payload.manualPairings);
+      }
       return { ok: true, message: 'Sauvegarde importée avec succès.' };
     },
     [
       setDefaultSources,
       setDefaultSyncMode,
       setManualExternalIds,
+      setManualPairings,
       setNameSyncConfig,
       setPinnedGenres,
       setPinnedShows,
@@ -1635,7 +1866,6 @@ export default function App() {
               sourceLanguages={sourceLanguages}
               sourceSecondaryLanguages={sourceSecondaryLanguages}
               tvdbSeasonType={tvdbSeasonType}
-              onBack={() => handleGoBack()}
             />
 
             <EpisodeControls
@@ -1656,6 +1886,11 @@ export default function App() {
               onCollapseAll={() => {
                 setSeasonsCollapsedPreference(true);
                 setCollapseEpoch(e => e + 1);
+              }}
+              overviewsExpandedPreference={overviewsExpandedPreference}
+              onToggleOverviews={() => {
+                setOverviewsExpandedPreference(prev => !prev);
+                setOverviewsEpoch(e => e + 1);
               }}
               countLabel={countLabel}
               selectedSources={selectedSources}
@@ -1685,6 +1920,9 @@ export default function App() {
               onDiffFilterChange={setDiffFilter}
               diffBreakdown={diffBreakdown}
               diffRowsCount={comparisonResult.diffRowsCount}
+              diffNavCount={diffNavRowKeys.length}
+              activeDiffIndex={activeDiffIndex}
+              onNavigateDiff={handleNavigateDiff}
               canExportCsv={
                 isSingleMode
                   ? singleFilterResult.filtered.length > 0
@@ -1706,6 +1944,8 @@ export default function App() {
                 forceExpandAll={epQuery.trim() !== '' || selectedSeason !== 'all'}
                 seasonsCollapsedPreference={seasonsCollapsedPreference}
                 collapseEpoch={collapseEpoch}
+                overviewsExpandedPreference={overviewsExpandedPreference}
+                overviewsEpoch={overviewsEpoch}
                 isLoadingSource={Boolean(sourceLoading[primarySource])}
                 sourceError={sourceErrors[primarySource] || ''}
                 onOpenSourceSettings={() => setShowSourceSettings(true)}
@@ -1735,6 +1975,18 @@ export default function App() {
                 forceExpandAll={epQuery.trim() !== '' || selectedSeason !== 'all' || onlyDiffs}
                 seasonsCollapsedPreference={seasonsCollapsedPreference}
                 collapseEpoch={collapseEpoch}
+                overviewsExpandedPreference={overviewsExpandedPreference}
+                overviewsEpoch={overviewsEpoch}
+                activeDiffRowKey={activeDiffRowKey}
+                diffNavEpoch={diffNavEpoch}
+                pendingLink={pendingLink}
+                hasManualPairings={hasManualPairings}
+                onStartLink={setPendingLink}
+                onCompleteLink={handleCompleteLink}
+                onCancelLink={() => setPendingLink(null)}
+                onDetachCell={handleDetachCell}
+                onRestoreDetached={handleRestoreDetached}
+                onResetManualPairings={handleResetManualPairings}
                 onRemoveSource={handleRemoveSource}
                 onRetrySource={src => {
                   if (src === 'tmdb' && hasTmdbAccess) {
@@ -1754,6 +2006,7 @@ export default function App() {
                   setSelectedSeason('all');
                   setOnlyDiffs(false);
                   setDiffFilter('all');
+                  setActiveDiffRowKey(null);
                 }}
               />
             )}
