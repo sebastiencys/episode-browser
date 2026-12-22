@@ -32,9 +32,6 @@ interface EpisodeControlsProps {
   selectedSeason: string;
   onSeasonChange: (val: string) => void;
   seasons: TmdbSeasonSummary[];
-  hasSpecials: boolean;
-  includeSpecials: boolean;
-  onToggleIncludeSpecials: () => void;
   seasonsCollapsedPreference: boolean;
   onExpandAll: () => void;
   onCollapseAll: () => void;
@@ -103,9 +100,6 @@ export function EpisodeControls({
   selectedSeason,
   onSeasonChange,
   seasons,
-  hasSpecials,
-  includeSpecials,
-  onToggleIncludeSpecials,
   seasonsCollapsedPreference,
   onExpandAll,
   onCollapseAll,
@@ -353,22 +347,6 @@ export function EpisodeControls({
             </option>
           ))}
         </select>
-
-        {(hasSpecials || includeSpecials) && (
-          <button
-            type="button"
-            onClick={onToggleIncludeSpecials}
-            aria-pressed={includeSpecials}
-            title="Afficher ou masquer la Saison 0 (Spéciaux) sur TMDB et TVDB"
-            className={`px-2.5 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              includeSpecials
-                ? 'bg-[#1a1c26] border-[#01b4e4] text-[#66d9f7]'
-                : 'bg-[#141418] border-[#2c2c38] text-[#a9abc0] hover:text-[#e6e7ef] hover:bg-[#1e1e26]'
-            }`}
-          >
-            S0
-          </button>
-        )}
 
         {isComparisonMode && (
           <div className="inline-flex items-center gap-1">

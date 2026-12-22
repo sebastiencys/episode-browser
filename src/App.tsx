@@ -283,7 +283,6 @@ export default function App() {
     show: TmdbShowDetails;
     sources: EpisodeSource[];
     tvdbSeasonType: TvdbSeasonType;
-    includeSpecials: boolean;
   } | null>(null);
   const initialUrlHandledRef = useRef(false);
   const skipNextHistoryPushRef = useRef(false);
@@ -303,15 +302,19 @@ export default function App() {
 
   const [epQuery, setEpQuery] = useState('');
   const [selectedSeason, setSelectedSeason] = useState('all');
-  const [includeSpecials, setIncludeSpecials] = useState(false);
   const [onlyDiffs, setOnlyDiffs] = useState(false);
   const [diffFilter, setDiffFilter] = useState<DiffFilterKind>('all');
   const [collapseEpoch, setCollapseEpoch] = useState(0);
+  const [manualExpandedSeasons, setManualExpandedSeasons] = useState<Record<number, boolean>>({});
   const [overviewsExpandedPreference, setOverviewsExpandedPreference] = useState(false);
   const [overviewsEpoch, setOverviewsEpoch] = useState(0);
   const [pendingLink, setPendingLink] = useState<PendingManualLink | null>(null);
   const [activeDiffRowKey, setActiveDiffRowKey] = useState<string | null>(null);
   const [diffNavEpoch, setDiffNavEpoch] = useState(0);
+
+  useEffect(() => {
+    setManualExpandedSeasons({});
+  }, [collapseEpoch, seasonsCollapsedPreference, activeShow?.id]);
 
   // Escape handler kept separate so it stays lightweight even when diff navigation updates
   useEffect(() => {
@@ -435,7 +438,6 @@ export default function App() {
         ? (urlOverrides?.diffFilter ?? 'all')
         : 'all';
       const nextQuery = urlOverrides?.query ?? '';
-      const nextIncludeSpecials = nextSeason === '0' || Boolean(urlOverrides?.includeSpecials);
 
       addRecentShow(showWithLang);
       activeShowIdRef.current = showWithLang.id;
@@ -443,7 +445,6 @@ export default function App() {
         show: { ...showWithLang, external_ids: mergedExternalIds },
         sources: nextSources,
         tvdbSeasonType: nextOrder,
-        includeSpecials: nextIncludeSpecials,
       };
       setActiveShow(showWithLang);
       setTmdbEpisodes(classified);
@@ -457,7 +458,6 @@ export default function App() {
       setSourceLoading({});
       setEpQuery(nextQuery);
       setSelectedSeason(nextSeason);
-      setIncludeSpecials(nextIncludeSpecials);
       setOnlyDiffs(nextOnlyDiffs);
       setDiffFilter(nextDiffFilter);
       setPendingLink(null);
@@ -474,7 +474,6 @@ export default function App() {
           syncMode: nextSyncMode,
           tvdbSeasonType: nextOrder,
           season: nextSeason,
-          includeSpecials: nextIncludeSpecials,
           onlyDiffs: nextOnlyDiffs,
           diffFilter: nextDiffFilter,
           query: nextQuery,
@@ -515,14 +514,12 @@ export default function App() {
 
       setIsLoadingShow(true);
       try {
-        const loadSpecials =
-          options?.urlOverrides?.season === '0' || Boolean(options?.urlOverrides?.includeSpecials);
         const { show, episodes } = await fetchTmdbShowWithEpisodes(
           id,
           apiKey,
           primaryLanguage,
           secondaryLanguage,
-          loadSpecials
+          true
         );
         openLoadedBundle(show, episodes, options?.urlOverrides);
       } catch (err) {
@@ -627,7 +624,6 @@ export default function App() {
       setHasSearched(false);
       setEpQuery('');
       setSelectedSeason('all');
-      setIncludeSpecials(false);
       setOnlyDiffs(false);
       setDiffFilter('all');
       setPendingLink(null);
@@ -664,7 +660,6 @@ export default function App() {
         showOverride?: TmdbShowDetails;
         primaryLang?: string;
         secondaryLang?: string;
-        includeSpecials?: boolean;
         overrideKeys?: { tvdbApiKey?: string; tvdbPin?: string; omdbApiKey?: string };
       }
     ) => {
@@ -673,10 +668,9 @@ export default function App() {
       const showId = targetShow.id;
       const effectivePrimaryLang = options?.primaryLang ?? primaryLanguage;
       const effectiveSecondaryLang = options?.secondaryLang ?? secondaryLanguage;
-      const effectiveIncludeSpecials = options?.includeSpecials ?? includeSpecials;
       const cacheKey =
         source === 'tvdb'
-          ? `${showId}:tvdb:${seasonType}:${effectivePrimaryLang}:${effectiveSecondaryLang || 'none'}:${effectiveIncludeSpecials ? 's0' : 'reg'}`
+          ? `${showId}:tvdb:${seasonType}:${effectivePrimaryLang}:${effectiveSecondaryLang || 'none'}`
           : `${showId}:imdb`;
 
       if (!options?.force && !options?.overrideKeys && sourceCache[cacheKey]) {
@@ -699,7 +693,7 @@ export default function App() {
             seasonType,
             primaryLang: effectivePrimaryLang,
             secondaryLang: effectiveSecondaryLang || undefined,
-            includeSpecials: effectiveIncludeSpecials,
+            includeSpecials: true,
             apiKey: (options?.overrideKeys?.tvdbApiKey ?? tvdbApiKey) || undefined,
             pin: (options?.overrideKeys?.tvdbPin ?? tvdbPin) || undefined,
           });
@@ -758,7 +752,6 @@ export default function App() {
     },
     [
       effectiveActiveShow,
-      includeSpecials,
       omdbApiKey,
       primaryLanguage,
       secondaryLanguage,
@@ -848,7 +841,6 @@ export default function App() {
         void loadExternalSource(src, pending.tvdbSeasonType, {
           force: true,
           showOverride: pending.show,
-          includeSpecials: pending.includeSpecials,
         });
       }
     }
@@ -874,7 +866,6 @@ export default function App() {
       syncMode,
       tvdbSeasonType,
       season: selectedSeason,
-      includeSpecials,
       onlyDiffs,
       diffFilter,
       query: epQuery,
@@ -890,7 +881,6 @@ export default function App() {
     activeShow,
     diffFilter,
     epQuery,
-    includeSpecials,
     onlyDiffs,
     selectedSeason,
     selectedSources,
@@ -918,9 +908,6 @@ export default function App() {
       if (parsed.tvdbSeasonType) setTvdbSeasonType(parsed.tvdbSeasonType);
       const nextSeason = parsed.season ?? 'all';
       setSelectedSeason(nextSeason);
-      if (parsed.includeSpecials !== undefined || nextSeason === '0') {
-        setIncludeSpecials(nextSeason === '0' || Boolean(parsed.includeSpecials));
-      }
       const nextOnlyDiffs = parsed.onlyDiffs ?? false;
       setOnlyDiffs(nextOnlyDiffs);
       setDiffFilter(nextOnlyDiffs ? (parsed.diffFilter ?? 'all') : 'all');
@@ -937,8 +924,7 @@ export default function App() {
       showId: number,
       key: string,
       nextPrimaryLang: string,
-      nextSecondaryLang: string,
-      nextIncludeSpecials = includeSpecials
+      nextSecondaryLang: string
     ) => {
       setSourceLoading(prev => ({ ...prev, tmdb: true }));
       setSourceErrors(prev => ({ ...prev, tmdb: '' }));
@@ -948,7 +934,7 @@ export default function App() {
           key,
           nextPrimaryLang,
           nextSecondaryLang,
-          nextIncludeSpecials
+          true
         );
         if (activeShowIdRef.current !== showId) return;
         const classified = classifyEpisodesWithFinales(episodes, show);
@@ -965,35 +951,8 @@ export default function App() {
         }
       }
     },
-    [addRecentShow, includeSpecials]
+    [addRecentShow]
   );
-
-  const handleToggleIncludeSpecials = useCallback(() => {
-    const next = !includeSpecials;
-    setIncludeSpecials(next);
-    if (!next && selectedSeason === '0') {
-      setSelectedSeason('all');
-    }
-    if (!activeShow) return;
-    if (hasTmdbAccess) {
-      void reloadTmdbInPlace(activeShow.id, apiKey, primaryLanguage, secondaryLanguage, next);
-    }
-    if (selectedSources.includes('tvdb')) {
-      void loadExternalSource('tvdb', tvdbSeasonType, { includeSpecials: next });
-    }
-  }, [
-    activeShow,
-    apiKey,
-    hasTmdbAccess,
-    includeSpecials,
-    loadExternalSource,
-    primaryLanguage,
-    reloadTmdbInPlace,
-    secondaryLanguage,
-    selectedSeason,
-    selectedSources,
-    tvdbSeasonType,
-  ]);
 
   const handleToggleSource = useCallback(
     (source: EpisodeSource) => {
@@ -1167,7 +1126,7 @@ export default function App() {
   }, [hasSecondaryLanguage, tmdbEpisodes]);
 
   const tvdbCacheKey = activeShow
-    ? `${activeShow.id}:tvdb:${tvdbSeasonType}:${primaryLanguage}:${hasSecondaryLanguage ? secondaryLanguage : 'none'}:${includeSpecials ? 's0' : 'reg'}`
+    ? `${activeShow.id}:tvdb:${tvdbSeasonType}:${primaryLanguage}:${hasSecondaryLanguage ? secondaryLanguage : 'none'}`
     : '';
 
   const episodesBySource = useMemo<Partial<Record<EpisodeSource, ClassifiedEpisode[]>>>(() => {
@@ -1238,18 +1197,12 @@ export default function App() {
   const isSingleMode = selectedSources.length === 1;
   const singleSourceEpisodes = episodesBySource[primarySource] || [];
 
-  const hasSpecials = useMemo(
-    () => Boolean(activeShow?.seasons?.some(s => s.season_number === 0)),
-    [activeShow]
-  );
-
   const regularSeasons = useMemo<TmdbSeasonSummary[]>(() => {
     const seasonSet = new Set<number>();
-    const minSeason = includeSpecials ? 0 : 1;
     for (const src of selectedSources) {
       const eps = episodesBySource[src] || [];
       for (const ep of eps) {
-        if (ep.s >= minSeason) seasonSet.add(ep.s);
+        if (ep.s >= 0) seasonSet.add(ep.s);
       }
     }
     if (seasonSet.size > 0) {
@@ -1257,8 +1210,8 @@ export default function App() {
         .sort((a, b) => a - b)
         .map(n => ({ season_number: n }));
     }
-    return (activeShow?.seasons || []).filter(s => s.season_number >= minSeason);
-  }, [activeShow, episodesBySource, includeSpecials, selectedSources]);
+    return (activeShow?.seasons || []).filter(s => s.season_number >= 0);
+  }, [activeShow, episodesBySource, selectedSources]);
 
   // Keep selectedSeason valid when switching sources/orders
   useEffect(() => {
@@ -1377,20 +1330,59 @@ export default function App() {
     ]
   );
 
+  const forceExpandRegular = epQuery.trim() !== '' || selectedSeason !== 'all' || onlyDiffs;
+  const forceExpandSpecials = epQuery.trim() !== '' || selectedSeason === '0';
+  const isSeason0Expanded =
+    0 in manualExpandedSeasons ? manualExpandedSeasons[0] : forceExpandSpecials;
+
+  const handleToggleSeason = useCallback(
+    (season: number) => {
+      setManualExpandedSeasons(prev => {
+        const defaultExpanded =
+          season === 0
+            ? forceExpandSpecials
+            : forceExpandRegular || !seasonsCollapsedPreference;
+        const current = season in prev ? prev[season] : defaultExpanded;
+        return { ...prev, [season]: !current };
+      });
+    },
+    [forceExpandRegular, forceExpandSpecials, seasonsCollapsedPreference]
+  );
+
+  const handleExpandSeason = useCallback((season: number) => {
+    setManualExpandedSeasons(prev =>
+      prev[season] === true ? prev : { ...prev, [season]: true }
+    );
+  }, []);
+
+  const effectiveDiffRows = useMemo(
+    () =>
+      comparisonResult.groupedBySeason
+        .filter(group => isSeason0Expanded || group.season !== 0)
+        .flatMap(group => group.rows),
+    [comparisonResult.groupedBySeason, isSeason0Expanded]
+  );
+
+  const effectiveDiffRowsCount = useMemo(
+    () => effectiveDiffRows.filter(row => row.diffs.hasAnyDiff).length,
+    [effectiveDiffRows]
+  );
+
   const diffBreakdown = useMemo(
-    () => countDiffBreakdown(comparisonResult.filteredRows),
-    [comparisonResult.filteredRows]
+    () => countDiffBreakdown(effectiveDiffRows),
+    [effectiveDiffRows]
   );
 
   const displayedComparisonGroups = useMemo(() => {
     if (!onlyDiffs) return comparisonResult.groupedBySeason;
     return comparisonResult.groupedBySeason
+      .filter(group => isSeason0Expanded || group.season !== 0)
       .map(group => ({
         ...group,
         rows: group.rows.filter(row => rowMatchesDiffFilter(row, diffFilter)),
       }))
       .filter(group => group.rows.length > 0);
-  }, [comparisonResult.groupedBySeason, diffFilter, onlyDiffs]);
+  }, [comparisonResult.groupedBySeason, diffFilter, isSeason0Expanded, onlyDiffs]);
 
   const displayedComparisonRowCount = useMemo(
     () => displayedComparisonGroups.reduce((sum, g) => sum + g.rows.length, 0),
@@ -1401,6 +1393,7 @@ export default function App() {
     if (isSingleMode || loadedSources.length < 2) return [];
     const keys: string[] = [];
     for (const group of displayedComparisonGroups) {
+      if (!isSeason0Expanded && group.season === 0) continue;
       for (const row of group.rows) {
         if (onlyDiffs || row.diffs.hasAnyDiff) {
           keys.push(row.key);
@@ -1408,7 +1401,7 @@ export default function App() {
       }
     }
     return keys;
-  }, [displayedComparisonGroups, isSingleMode, loadedSources.length, onlyDiffs]);
+  }, [displayedComparisonGroups, isSeason0Expanded, isSingleMode, loadedSources.length, onlyDiffs]);
 
   const activeDiffIndex = useMemo(() => {
     if (!activeDiffRowKey) return -1;
@@ -1480,7 +1473,6 @@ export default function App() {
       syncMode,
       tvdbSeasonType,
       season: selectedSeason,
-      includeSpecials,
       onlyDiffs,
       diffFilter,
       query: epQuery,
@@ -1490,7 +1482,6 @@ export default function App() {
     activeShow,
     diffFilter,
     epQuery,
-    includeSpecials,
     onlyDiffs,
     selectedSeason,
     selectedSources,
@@ -1629,11 +1620,16 @@ export default function App() {
   }, [activeShow, getGroupsForExport, onlyDiffs, selectedSources]);
 
   const headerEpisodeCount = useMemo(() => {
-    if (isSingleMode) return singleSourceEpisodes.length;
-    if (selectedSources.includes('tmdb')) return episodesBySource.tmdb?.length ?? 0;
-    const firstLoaded = loadedSources[0];
-    return firstLoaded ? episodesBySource[firstLoaded]?.length ?? 0 : 0;
-  }, [episodesBySource, isSingleMode, loadedSources, selectedSources, singleSourceEpisodes.length]);
+    const sourceEpisodes = isSingleMode
+      ? singleSourceEpisodes
+      : selectedSources.includes('tmdb')
+        ? episodesBySource.tmdb ?? []
+        : loadedSources[0]
+          ? episodesBySource[loadedSources[0]] ?? []
+          : [];
+    const regularCount = sourceEpisodes.filter(ep => ep.s > 0).length;
+    return regularCount > 0 ? regularCount : sourceEpisodes.length;
+  }, [episodesBySource, isSingleMode, loadedSources, selectedSources, singleSourceEpisodes]);
 
   const countLabel = useMemo(() => {
     const seasonText = selectedSeason === '0' ? 'Saison 0 (Spéciaux)' : `Saison ${selectedSeason}`;
@@ -1652,7 +1648,7 @@ export default function App() {
 
     const totalRows = comparisonResult.allRowsCount;
     const shownRows = displayedComparisonRowCount;
-    const diffCount = comparisonResult.diffRowsCount;
+    const diffCount = effectiveDiffRowsCount;
     const baseLabel = onlyDiffs
       ? `${shownRows} écart${shownRows !== 1 ? 's' : ''} affiché${shownRows !== 1 ? 's' : ''}`
       : epQuery.trim()
@@ -1667,8 +1663,8 @@ export default function App() {
     return baseLabel;
   }, [
     comparisonResult.allRowsCount,
-    comparisonResult.diffRowsCount,
     comparisonResult.seasonScopedCount,
+    effectiveDiffRowsCount,
     displayedComparisonRowCount,
     epQuery,
     isSingleMode,
@@ -1875,9 +1871,6 @@ export default function App() {
               selectedSeason={selectedSeason}
               onSeasonChange={val => setSelectedSeason(val)}
               seasons={regularSeasons}
-              hasSpecials={hasSpecials}
-              includeSpecials={includeSpecials}
-              onToggleIncludeSpecials={handleToggleIncludeSpecials}
               seasonsCollapsedPreference={seasonsCollapsedPreference}
               onExpandAll={() => {
                 setSeasonsCollapsedPreference(false);
@@ -1919,7 +1912,7 @@ export default function App() {
               diffFilter={diffFilter}
               onDiffFilterChange={setDiffFilter}
               diffBreakdown={diffBreakdown}
-              diffRowsCount={comparisonResult.diffRowsCount}
+              diffRowsCount={effectiveDiffRowsCount}
               diffNavCount={diffNavRowKeys.length}
               activeDiffIndex={activeDiffIndex}
               onNavigateDiff={handleNavigateDiff}
@@ -1972,9 +1965,12 @@ export default function App() {
                 sourceLoading={sourceLoading}
                 sourceErrors={sourceErrors}
                 query={epQuery}
-                forceExpandAll={epQuery.trim() !== '' || selectedSeason !== 'all' || onlyDiffs}
+                forceExpandAll={forceExpandRegular}
+                forceExpandSpecials={forceExpandSpecials}
                 seasonsCollapsedPreference={seasonsCollapsedPreference}
-                collapseEpoch={collapseEpoch}
+                manualExpanded={manualExpandedSeasons}
+                onToggleSeason={handleToggleSeason}
+                onExpandSeason={handleExpandSeason}
                 overviewsExpandedPreference={overviewsExpandedPreference}
                 overviewsEpoch={overviewsEpoch}
                 activeDiffRowKey={activeDiffRowKey}

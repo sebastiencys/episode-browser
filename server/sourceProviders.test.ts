@@ -197,6 +197,27 @@ test('normalizeTvdbEpisodes filters specials, sorts episodes, and builds safe TV
   assert.equal(bilingualEps[2].secondaryTitle, undefined);
 });
 
+test('normalizeTvdbEpisodes maps TVDB v4 finaleType to episodeType', () => {
+  const eps = normalizeTvdbEpisodes(
+    [
+      { id: 1, seasonNumber: 7, number: 1, name: 'Standard', finaleType: null },
+      { id: 2, seasonNumber: 7, number: 7, name: 'Waterloo', finaleType: 'midseason' },
+      { id: 3, seasonNumber: 7, number: 14, name: 'Person to Person', finaleType: 'series' },
+      { id: 4, seasonNumber: 6, number: 13, name: 'In Care Of', finaleType: 'season' },
+      { id: 5, seasonNumber: 6, number: 1, name: 'Other', finaleType: 'unknown' },
+    ],
+    80337,
+    'default'
+  );
+
+  const byId = (id: number) => eps.find(ep => ep.episodeId === id);
+  assert.equal(byId(1)?.episodeType, undefined);
+  assert.equal(byId(2)?.episodeType, 'mid_season');
+  assert.equal(byId(3)?.episodeType, 'finale');
+  assert.equal(byId(4)?.episodeType, 'finale');
+  assert.equal(byId(5)?.episodeType, undefined);
+});
+
 test('normalizeOmdbSeasonEpisodes maps ratings, dates, and IMDb episode URLs cleanly', () => {
   const eps = normalizeOmdbSeasonEpisodes(
     [

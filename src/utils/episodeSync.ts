@@ -5,6 +5,7 @@ import type {
   NameSyncConfig,
 } from '../types/tmdb';
 import { episodeMatchesQuery } from './episodeSearch';
+import { getBaseLanguageCode } from './localeLanguages';
 import {
   episodeDetachToken,
   episodeStableKey,
@@ -283,6 +284,69 @@ function titleSimilarity(aNorm: string, bNorm: string): number {
   return charJaccard;
 }
 
+function parseOptionalBaseLang(locale?: string | null): string | null {
+  const clean = (locale || '').trim();
+  return clean ? getBaseLanguageCode(clean) : null;
+}
+
+function computeHasTitleMismatch(present: ClassifiedEpisode[]): boolean {
+  if (present.length < 2) return false;
+
+  const entries = present.map(ep => {
+    const primaryNorm = normalizeEpisodeTitle(ep.title);
+    const primaryLang = parseOptionalBaseLang(ep.language);
+    const secondaryNorm = normalizeEpisodeTitle(ep.secondaryTitle);
+    const secondaryLang = parseOptionalBaseLang(ep.secondaryLanguage);
+    const variantsByLang = new Map<string, string>();
+    if (primaryLang && primaryNorm) variantsByLang.set(primaryLang, primaryNorm);
+    if (secondaryLang && secondaryNorm) variantsByLang.set(secondaryLang, secondaryNorm);
+    return {
+      primaryNorm,
+      secondaryNorm,
+      variantsByLang,
+      hasLang: Boolean(primaryLang || secondaryLang),
+    };
+  });
+
+  if (!entries.some(e => e.hasLang)) {
+    const titleKeys = new Set(entries.map(e => e.primaryNorm).filter(Boolean));
+    return titleKeys.size > 1;
+  }
+
+  for (let i = 0; i < entries.length; i += 1) {
+    for (let j = i + 1; j < entries.length; j += 1) {
+      const a = entries[i];
+      const b = entries[j];
+      const sharedLangs: string[] = [];
+      for (const lang of a.variantsByLang.keys()) {
+        if (b.variantsByLang.has(lang)) sharedLangs.push(lang);
+      }
+
+      if (sharedLangs.length > 0) {
+        for (const lang of sharedLangs) {
+          if (a.variantsByLang.get(lang) !== b.variantsByLang.get(lang)) {
+            return true;
+          }
+        }
+      } else {
+        const aSet = new Set([a.primaryNorm, a.secondaryNorm].filter(Boolean));
+        const bSet = new Set([b.primaryNorm, b.secondaryNorm].filter(Boolean));
+        if (aSet.size === 0 || bSet.size === 0) continue;
+        let anyMatch = false;
+        for (const t of aSet) {
+          if (bSet.has(t)) {
+            anyMatch = true;
+            break;
+          }
+        }
+        if (!anyMatch) return true;
+      }
+    }
+  }
+
+  return false;
+}
+
 function computeRowDiffs(
   cells: Partial<Record<EpisodeSource, ClassifiedEpisode | null>>,
   loadedSources: EpisodeSource[]
@@ -307,10 +371,7 @@ function computeRowDiffs(
   const numberKeys = new Set(present.map(ep => `${ep.s}:${ep.e}`));
   const hasNumberMismatch = numberKeys.size > 1;
 
-  const titleKeys = new Set(
-    present.map(ep => normalizeEpisodeTitle(ep.title)).filter(Boolean)
-  );
-  const hasTitleMismatch = titleKeys.size > 1;
+  const hasTitleMismatch = computeHasTitleMismatch(present);
 
   const dateKeys = new Set(present.map(ep => (ep.air || '').trim()).filter(Boolean));
   const hasDateMismatch = dateKeys.size > 1;

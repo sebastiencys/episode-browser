@@ -5,6 +5,7 @@ import {
   computeTitleDiffSegments,
   formatDateDeltaLabel,
   parseIsoDateUtcMs,
+  resolveBestReferenceTitle,
 } from './episodeDiffDisplay';
 
 test('parseIsoDateUtcMs, computeDateDeltaDays, and formatDateDeltaLabel handle valid and invalid dates', () => {
@@ -49,4 +50,40 @@ test('computeTitleDiffSegments highlights differing words while preserving punct
 test('computeTitleDiffSegments leaves title unhighlighted when reference is empty', () => {
   assert.deepEqual(computeTitleDiffSegments('Pilot', ''), [{ text: 'Pilot', diff: false }]);
   assert.deepEqual(computeTitleDiffSegments('', 'Pilot'), []);
+});
+
+test('resolveBestReferenceTitle compares English cells against secondary English reference titles', () => {
+  const tmdbBilingual = {
+    title: 'Le mariage de Figaro',
+    secondaryTitle: 'Marriage of Figaro',
+    language: 'fr-FR',
+    secondaryLanguage: 'en-US',
+  };
+  const omdbExact = {
+    title: 'Marriage of Figaro',
+    language: 'en-US',
+  };
+  const omdbMinorDiff = {
+    title: 'The Marriage of Figaro',
+    language: 'en-US',
+  };
+
+  assert.equal(resolveBestReferenceTitle(omdbExact, tmdbBilingual), 'Marriage of Figaro');
+  assert.equal(resolveBestReferenceTitle(omdbMinorDiff, tmdbBilingual), 'Marriage of Figaro');
+
+  const minorSegs = computeTitleDiffSegments(
+    omdbMinorDiff.title,
+    resolveBestReferenceTitle(omdbMinorDiff, tmdbBilingual) || ''
+  );
+  assert.deepEqual(
+    minorSegs.filter(s => s.diff).map(s => s.text),
+    ['The']
+  );
+
+  // When reference has no secondary English title, avoid comparing EN words against FR title
+  const tmdbFrOnly = {
+    title: 'Le mariage de Figaro',
+    language: 'fr-FR',
+  };
+  assert.equal(resolveBestReferenceTitle(omdbExact, tmdbFrOnly), null);
 });

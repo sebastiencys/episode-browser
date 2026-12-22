@@ -275,6 +275,19 @@ export interface TvdbRawEpisodeRecord {
   number?: number | null;
   absoluteNumber?: number | null;
   image?: string | null;
+  finaleType?: string | null;
+}
+
+export function mapTvdbFinaleType(raw?: string | null): string | undefined {
+  if (!raw || typeof raw !== 'string') return undefined;
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === 'midseason' || normalized === 'mid_season') {
+    return 'mid_season';
+  }
+  if (normalized === 'season' || normalized === 'series') {
+    return 'finale';
+  }
+  return undefined;
 }
 
 export function normalizeTvdbImageUrl(raw?: string | null): string {
@@ -387,6 +400,7 @@ export function normalizeTvdbEpisodes(
       votes: 0,
       still: normalizeTvdbImageUrl(rec.image),
       episodeId: epId ?? undefined,
+      episodeType: mapTvdbFinaleType(rec.finaleType),
       externalUrl,
       language: resolvedLang,
       secondaryLanguage: hasDistinctSecondary ? secondaryLanguage : undefined,

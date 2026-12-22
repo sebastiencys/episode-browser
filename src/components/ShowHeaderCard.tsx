@@ -280,6 +280,13 @@ export function ShowHeaderCard({
   const genres = normalizeGenres(show);
   const year = show.first_air_date ? show.first_air_date.slice(0, 4) : '';
   const statusLabel = translateShowStatus(show.status);
+  const seasonCount =
+    typeof show.number_of_seasons === 'number' && show.number_of_seasons > 0
+      ? show.number_of_seasons
+      : (show.seasons || []).filter(s => s.season_number > 0).length;
+  const voteCount =
+    typeof show.vote_count === 'number' && show.vote_count > 0 ? show.vote_count : null;
+  const formattedVoteCount = voteCount ? voteCount.toLocaleString('fr-FR') : null;
   const externalLinks = buildShowExternalLinks(show);
 
   const formatSourceName = (source: EpisodeSource) => {
@@ -370,11 +377,17 @@ export function ShowHeaderCard({
             <span aria-hidden="true">·</span>
             <span>
               {totalEpisodes} épisode{totalEpisodes > 1 ? 's' : ''}
+              {seasonCount > 0 ? ` sur ${seasonCount} saison${seasonCount > 1 ? 's' : ''}` : ''}
             </span>
             {show.vote_average ? (
               <>
                 <span aria-hidden="true">·</span>
-                <span>★ {show.vote_average.toFixed(1)}</span>
+                <span>
+                  ★ {show.vote_average.toFixed(1)}
+                  {voteCount && formattedVoteCount
+                    ? ` (${formattedVoteCount} note${voteCount > 1 ? 's' : ''})`
+                    : ''}
+                </span>
               </>
             ) : null}
             {genres.length > 0 && (

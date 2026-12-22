@@ -661,3 +661,76 @@ test('alignEpisodesAcrossSources applies manualPairings and isolates detached ep
   assert.ok(tmdbBetaRow);
   assert.equal(tmdbBetaRow.cells.tvdb, null);
 });
+
+test('alignEpisodesAcrossSources compares titles per language so matching EN secondary titles do not flag hasTitleMismatch', () => {
+  const tmdb = [
+    {
+      ...makeEp(1, 1, 'Smoke gets in your eyes', '2007-07-19'),
+      language: 'fr-FR',
+    },
+    {
+      ...makeEp(1, 2, 'Ce que veulent les femmes', '2007-07-26'),
+      secondaryTitle: 'Ladies Room',
+      language: 'fr-FR',
+      secondaryLanguage: 'en-US',
+    },
+    {
+      ...makeEp(1, 3, 'Le mariage de Figaro', '2007-08-02'),
+      secondaryTitle: 'Marriage of Figaro',
+      language: 'fr-FR',
+      secondaryLanguage: 'en-US',
+    },
+    {
+      ...makeEp(1, 4, 'Nouveau départ', '2007-08-09'),
+      secondaryTitle: 'New Amsterdam',
+      language: 'fr-FR',
+      secondaryLanguage: 'en-US',
+    },
+  ];
+  const tvdb = [
+    {
+      ...makeEp(1, 1, 'Smoke Gets in Your Eyes', '2007-07-19'),
+      language: 'fr-FR',
+    },
+    {
+      ...makeEp(1, 2, 'Ce que veulent les femmes', '2007-07-26'),
+      secondaryTitle: 'Ladies Room',
+      language: 'fr-FR',
+      secondaryLanguage: 'en-US',
+    },
+    {
+      ...makeEp(1, 3, 'Le mariage de Figaro', '2007-08-02'),
+      secondaryTitle: 'Marriage of Figaro',
+      language: 'fr-FR',
+      secondaryLanguage: 'en-US',
+    },
+    {
+      ...makeEp(1, 4, 'Un autre titre FR', '2007-08-09'),
+      secondaryTitle: 'New Amsterdam',
+      language: 'fr-FR',
+      secondaryLanguage: 'en-US',
+    },
+  ];
+  const imdb = [
+    { ...makeEp(1, 1, 'Smoke Gets in Your Eyes', '2007-07-19'), language: 'en-US' },
+    { ...makeEp(1, 2, 'Ladies Room', '2007-07-26'), language: 'en-US' },
+    { ...makeEp(1, 3, 'Marriage of Figaro', '2007-08-02'), language: 'en-US' },
+    { ...makeEp(1, 4, 'New Amsterdam', '2007-08-09'), language: 'en-US' },
+  ];
+
+  const result = alignEpisodesAcrossSources({
+    sources: ['tmdb', 'tvdb', 'imdb'],
+    episodesBySource: { tmdb, tvdb, imdb },
+    loadedSources: ['tmdb', 'tvdb', 'imdb'],
+    syncMode: 'name',
+    query: '',
+    season: 'all',
+  });
+
+  const byCode = (code: string) => result.filteredRows.find(r => r.cells.tmdb?.code === code);
+  assert.equal(byCode('S01E01')?.diffs.hasTitleMismatch, false);
+  assert.equal(byCode('S01E02')?.diffs.hasTitleMismatch, false);
+  assert.equal(byCode('S01E03')?.diffs.hasTitleMismatch, false);
+  // Real FR mismatch between TMDB and TVDB is still flagged
+  assert.equal(byCode('S01E04')?.diffs.hasTitleMismatch, true);
+});

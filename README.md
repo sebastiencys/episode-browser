@@ -2,10 +2,7 @@
 -peut-être qu'on pourrait fixer le haut de la page (jusqu'aux filtres d'épisodes) pour pouvoir y accéder même quand on descend de la page (par exemple pour cliquer sur écart suivant/précédent). Cependant, il faudrait réduire la section ciblée quand on descend, par exemple en ne mettant plsu que le titre uniquement, et ça se "redéplie" si on remonte en haut de page
 -on pourrait imaginer un navigateur slider à droite contenant les saisons pour pouvoir naviguer rapidement
 -quand on clique sur écart suivant/précédent, on pourrait avoir une flèche à droite de l'encart pour aller à l'écart suivant/précédent
--dans le header : 2007·Terminée·92 épisodes·★ 8.1·Drame·Sources : TMDB + TVDB -> rajouter X épisodes sur Y séries, et rating (Z notes)
--retirer le bouton S0. Par défaut, charger les épisodes de S0 mais replier la saison S0 par défaut
--pourquoi est-ce que Type d'écart : Tous (1) mais Final (1) et Titre (6) ?
--mad men : sur omdb/imdb ce sont des titres anglais, donc pourquoi le compare-t-il au titre français (le mariage de figaro) au lieu de comparer au titre anglais (marriage of figaro) ?
+-
 
 
 # Series Episode Browser

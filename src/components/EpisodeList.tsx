@@ -490,7 +490,8 @@ export function EpisodeList({
   return (
     <div className="space-y-4">
       {groupedBySeason.map(({ season, episodes }) => {
-        const defaultExpanded = forceExpandAll || !seasonsCollapsedPreference;
+        const defaultExpanded =
+          season === 0 ? forceExpandAll : forceExpandAll || !seasonsCollapsedPreference;
         const isExpanded =
           season in manualExpanded ? manualExpanded[season] : defaultExpanded;
         const seasonLink = getSeasonLink(activeSource, showId, season, tvdbId, imdbId);

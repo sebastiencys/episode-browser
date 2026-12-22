@@ -30,6 +30,7 @@ import {
   computeDateDeltaDays,
   computeTitleDiffSegments,
   formatDateDeltaLabel,
+  resolveBestReferenceTitle,
 } from '../utils/episodeDiffDisplay';
 import {
   episodeMatchesDate,
@@ -73,8 +74,11 @@ interface EpisodeComparisonListProps {
   sourceErrors: Partial<Record<EpisodeSource, string>>;
   query: string;
   forceExpandAll: boolean;
+  forceExpandSpecials: boolean;
   seasonsCollapsedPreference: boolean;
-  collapseEpoch: number;
+  manualExpanded: Record<number, boolean>;
+  onToggleSeason: (season: number) => void;
+  onExpandSeason: (season: number) => void;
   overviewsExpandedPreference?: boolean;
   overviewsEpoch?: number;
   activeDiffRowKey?: string | null;
@@ -654,8 +658,11 @@ export function EpisodeComparisonList({
   sourceErrors,
   query,
   forceExpandAll,
+  forceExpandSpecials,
   seasonsCollapsedPreference,
-  collapseEpoch,
+  manualExpanded,
+  onToggleSeason,
+  onExpandSeason,
   overviewsExpandedPreference = false,
   overviewsEpoch = 0,
   activeDiffRowKey = null,
@@ -673,20 +680,12 @@ export function EpisodeComparisonList({
   onOpenSourceSettings,
   onResetFilters,
 }: EpisodeComparisonListProps) {
-  const [manualExpanded, setManualExpanded] = useState<Record<number, boolean>>({});
-
-  useEffect(() => {
-    setManualExpanded({});
-  }, [collapseEpoch, seasonsCollapsedPreference]);
-
   // Expand season and scroll target diff row into view on navigation
   useEffect(() => {
     if (!activeDiffRowKey) return;
     const ownerGroup = groupedBySeason.find(g => g.rows.some(r => r.key === activeDiffRowKey));
     if (ownerGroup) {
-      setManualExpanded(prev =>
-        prev[ownerGroup.season] === true ? prev : { ...prev, [ownerGroup.season]: true }
-      );
+      onExpandSeason(ownerGroup.season);
     }
     const timer = window.setTimeout(() => {
       const el = document.querySelector(`[data-row-key="${CSS.escape(activeDiffRowKey)}"]`);
@@ -855,10 +854,14 @@ export function EpisodeComparisonList({
       ) : (
         <div className="space-y-4">
           {groupedBySeason.map(({ season, rows }) => {
-            const defaultExpanded = forceExpandAll || !seasonsCollapsedPreference;
+            const defaultExpanded =
+              season === 0
+                ? forceExpandSpecials
+                : forceExpandAll || !seasonsCollapsedPreference;
             const isExpanded =
               season in manualExpanded ? manualExpanded[season] : defaultExpanded;
-            const diffCount = rows.filter(r => r.diffs.hasAnyDiff).length;
+            const diffCount =
+              season === 0 && !isExpanded ? 0 : rows.filter(r => r.diffs.hasAnyDiff).length;
             const seasonLabel = season === 0 ? 'Saison 0 (Spéciaux)' : `Saison ${season}`;
 
             return (
@@ -866,9 +869,7 @@ export function EpisodeComparisonList({
                 <div className="flex items-center rounded-lg bg-[#141418] border border-[#272732] overflow-hidden">
                   <button
                     type="button"
-                    onClick={() =>
-                      setManualExpanded(prev => ({ ...prev, [season]: !isExpanded }))
-                    }
+                    onClick={() => onToggleSeason(season)}
                     aria-expanded={isExpanded}
                     className="flex-1 min-w-0 flex items-center gap-2 px-3 py-2.5 text-left hover:bg-[#191920] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#01b4e4]/70 transition-colors cursor-pointer"
                   >
@@ -968,7 +969,11 @@ export function EpisodeComparisonList({
                                 row={row}
                                 matchInfo={row.matchInfoBySource?.[source]}
                                 referenceAir={referenceEp?.air ?? null}
-                                referenceTitle={referenceEp?.title ?? null}
+                                referenceTitle={
+                                  row.cells[source] && referenceEp
+                                    ? resolveBestReferenceTitle(row.cells[source]!, referenceEp)
+                                    : null
+                                }
                                 isReferenceSource={source === referenceSource}
                                 presentSourcesCount={presentSourcesCount}
                                 overviewsExpandedPreference={overviewsExpandedPreference}

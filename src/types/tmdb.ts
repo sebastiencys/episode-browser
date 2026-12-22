@@ -41,7 +41,9 @@ export interface TmdbShowSummary {
   original_name?: string;
   first_air_date?: string | null;
   number_of_seasons?: number;
+  number_of_episodes?: number;
   vote_average?: number;
+  vote_count?: number;
   poster_path?: string | null;
   genre_ids?: number[];
   genres?: Array<TmdbGenre | string>;
