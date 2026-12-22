@@ -4,6 +4,7 @@ import {
   Award,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   ExternalLink,
   Flag,
   Link2,
@@ -82,7 +83,10 @@ interface EpisodeComparisonListProps {
   overviewsExpandedPreference?: boolean;
   overviewsEpoch?: number;
   activeDiffRowKey?: string | null;
+  activeDiffIndex?: number;
+  diffNavCount?: number;
   diffNavEpoch?: number;
+  onNavigateDiff?: (direction: 'prev' | 'next') => void;
   pendingLink: PendingManualLink | null;
   hasManualPairings: boolean;
   onStartLink: (link: PendingManualLink) => void;
@@ -666,7 +670,10 @@ export function EpisodeComparisonList({
   overviewsExpandedPreference = false,
   overviewsEpoch = 0,
   activeDiffRowKey = null,
+  activeDiffIndex = -1,
+  diffNavCount = 0,
   diffNavEpoch = 0,
+  onNavigateDiff,
   pendingLink,
   hasManualPairings,
   onStartLink,
@@ -865,7 +872,12 @@ export function EpisodeComparisonList({
             const seasonLabel = season === 0 ? 'Saison 0 (Spéciaux)' : `Saison ${season}`;
 
             return (
-              <section key={season} className="space-y-2" aria-label={seasonLabel}>
+              <section
+                key={season}
+                data-season-section={season}
+                className="space-y-2 scroll-mt-4 md:scroll-mt-[var(--sticky-header-offset,220px)]"
+                aria-label={seasonLabel}
+              >
                 <div className="flex items-center rounded-lg bg-[#141418] border border-[#272732] overflow-hidden">
                   <button
                     type="button"
@@ -927,24 +939,60 @@ export function EpisodeComparisonList({
                           key={row.key}
                           data-row-key={row.key}
                           data-has-diff={row.diffs.hasAnyDiff ? 'true' : 'false'}
-                          className={`space-y-1 transition-all ${
+                          className={`space-y-1 scroll-mt-4 md:scroll-mt-[var(--sticky-header-offset,220px)] transition-all ${
                             isActiveDiffRow
                               ? 'rounded-lg ring-1 ring-amber-400/70 bg-amber-500/[0.04] p-1.5 -mx-1.5'
                               : ''
                           }`}
                         >
-                          {(diffNotes.length > 0 || row.isManualDetached) && (
-                            <div className="flex flex-wrap items-center gap-1.5 px-1 text-[11px] text-amber-300/85 font-medium">
-                              {diffNotes.length > 0 && (
-                                <>
-                                  <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
-                                  <span>{diffNotes.join(' · ')}</span>
-                                </>
-                              )}
-                              {row.isManualDetached && (
-                                <span className="inline-flex items-center rounded border border-[#2c2c38] bg-[#18181f] px-1.5 py-0 text-[10px] text-[#9ca0b5]">
-                                  Détaché manuellement
-                                </span>
+                          {(diffNotes.length > 0 ||
+                            row.isManualDetached ||
+                            (isActiveDiffRow && diffNavCount > 1 && onNavigateDiff)) && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-amber-300/85 font-medium">
+                              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                {diffNotes.length > 0 && (
+                                  <>
+                                    <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                    <span>{diffNotes.join(' · ')}</span>
+                                  </>
+                                )}
+                                {row.isManualDetached && (
+                                  <span className="inline-flex items-center rounded border border-[#2c2c38] bg-[#18181f] px-1.5 py-0 text-[10px] text-[#9ca0b5]">
+                                    Détaché manuellement
+                                  </span>
+                                )}
+                              </div>
+
+                              {isActiveDiffRow && diffNavCount > 1 && onNavigateDiff && (
+                                <div
+                                  className="inline-flex items-center rounded-md border border-amber-400/45 bg-[#141418]/90 overflow-hidden shrink-0"
+                                  role="group"
+                                  aria-label="Naviguer entre les écarts"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => onNavigateDiff('prev')}
+                                    aria-label="Écart précédent"
+                                    title="Écart précédent (Alt+↑ ou K)"
+                                    className="p-1 text-amber-200/85 hover:text-amber-100 hover:bg-amber-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-400/70 transition-colors cursor-pointer"
+                                  >
+                                    <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                                  </button>
+                                  {activeDiffIndex >= 0 && (
+                                    <span className="px-1.5 text-[10px] text-amber-200/90 tabular-nums select-none">
+                                      {activeDiffIndex + 1}/{diffNavCount}
+                                    </span>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => onNavigateDiff('next')}
+                                    aria-label="Écart suivant"
+                                    title="Écart suivant (Alt+↓ ou J)"
+                                    className="p-1 text-amber-200/85 hover:text-amber-100 hover:bg-amber-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-400/70 transition-colors cursor-pointer"
+                                  >
+                                    <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                                  </button>
+                                </div>
                               )}
                             </div>
                           )}

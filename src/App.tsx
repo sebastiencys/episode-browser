@@ -4,6 +4,7 @@ import { EpisodeControls } from './components/EpisodeControls';
 import { EpisodeList } from './components/EpisodeList';
 import { Header } from './components/Header';
 import { HistoryPanels } from './components/HistoryPanels';
+import { SeasonNavigator, type SeasonNavItem } from './components/SeasonNavigator';
 import { ShowHeaderCard } from './components/ShowHeaderCard';
 import { ShowSearchBar } from './components/ShowSearchBar';
 import { ShowSearchView } from './components/ShowSearchView';
@@ -311,10 +312,81 @@ export default function App() {
   const [pendingLink, setPendingLink] = useState<PendingManualLink | null>(null);
   const [activeDiffRowKey, setActiveDiffRowKey] = useState<string | null>(null);
   const [diffNavEpoch, setDiffNavEpoch] = useState(0);
+  const [isHeaderScrolled, setIsHeaderScrolled] = useState(false);
+  const stickyTopRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setManualExpandedSeasons({});
   }, [collapseEpoch, seasonsCollapsedPreference, activeShow?.id]);
+
+  useEffect(() => {
+    setIsHeaderScrolled(false);
+    if (!activeShow || isLoadingShow) {
+      document.documentElement.style.removeProperty('--sticky-header-offset');
+      return;
+    }
+
+    let rafId: number | null = null;
+    const updateScrolled = () => {
+      if (window.innerWidth < 768) {
+        setIsHeaderScrolled(prev => (prev ? false : prev));
+        return;
+      }
+      const y = window.scrollY;
+      setIsHeaderScrolled(prev => {
+        if (!prev && y > 180) return true;
+        if (prev && y < 48) return false;
+        return prev;
+      });
+    };
+
+    const scheduleUpdate = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        updateScrolled();
+      });
+    };
+
+    scheduleUpdate();
+    window.addEventListener('scroll', scheduleUpdate, { passive: true });
+    window.addEventListener('resize', scheduleUpdate, { passive: true });
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('scroll', scheduleUpdate);
+      window.removeEventListener('resize', scheduleUpdate);
+    };
+  }, [activeShow, isLoadingShow]);
+
+  useEffect(() => {
+    const el = stickyTopRef.current;
+    if (!el || !activeShow || isLoadingShow) {
+      document.documentElement.style.removeProperty('--sticky-header-offset');
+      return;
+    }
+
+    const applyHeight = () => {
+      const height = el.getBoundingClientRect().height;
+      document.documentElement.style.setProperty(
+        '--sticky-header-offset',
+        `${Math.ceil(height) + 12}px`
+      );
+    };
+
+    applyHeight();
+    if (typeof ResizeObserver === 'undefined') {
+      return () => {
+        document.documentElement.style.removeProperty('--sticky-header-offset');
+      };
+    }
+
+    const observer = new ResizeObserver(applyHeight);
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      document.documentElement.style.removeProperty('--sticky-header-offset');
+    };
+  }, [activeShow, isLoadingShow, isHeaderScrolled, onlyDiffs]);
 
   // Escape handler kept separate so it stays lightweight even when diff navigation updates
   useEffect(() => {
@@ -1679,6 +1751,47 @@ export default function App() {
     sourceLoading,
   ]);
 
+  const seasonNavItems = useMemo<SeasonNavItem[]>(() => {
+    if (!activeShow || isLoadingShow) return [];
+    if (isSingleMode) {
+      return singleFilterResult.groupedBySeason.map(({ season, episodes }) => ({
+        season,
+        label: `S${season}`,
+        fullLabel: season === 0 ? 'Saison 0 (Spéciaux)' : `Saison ${season}`,
+        count: episodes.length,
+        unitLabel: 'épisode',
+        diffCount: 0,
+      }));
+    }
+    return displayedComparisonGroups.map(({ season, rows }) => {
+      const defaultExpanded =
+        season === 0 ? forceExpandSpecials : forceExpandRegular || !seasonsCollapsedPreference;
+      const isExpanded =
+        season in manualExpandedSeasons ? manualExpandedSeasons[season] : defaultExpanded;
+      const diffCount =
+        season === 0 && !isExpanded ? 0 : rows.filter(r => r.diffs.hasAnyDiff).length;
+      return {
+        season,
+        label: `S${season}`,
+        fullLabel: season === 0 ? 'Saison 0 (Spéciaux)' : `Saison ${season}`,
+        count: rows.length,
+        unitLabel: 'ligne',
+        diffCount,
+        isCollapsed: !isExpanded,
+      };
+    });
+  }, [
+    activeShow,
+    displayedComparisonGroups,
+    forceExpandRegular,
+    forceExpandSpecials,
+    isLoadingShow,
+    isSingleMode,
+    manualExpandedSeasons,
+    seasonsCollapsedPreference,
+    singleFilterResult.groupedBySeason,
+  ]);
+
   const isCleanHomeView =
     !activeShow && !isLoadingShow && !isSearching && !hasSearched && searchQuery.trim() === '';
 
@@ -1815,7 +1928,7 @@ export default function App() {
         )}
 
         {activeShow && !isLoadingShow && (
-          <div className="space-y-4">
+          <div className={`space-y-4 ${seasonNavItems.length >= 2 ? 'lg:pr-14 2xl:pr-0' : ''}`}>
             <HistoryPanels
               mode="compact"
               recentSearches={recentSearches}
@@ -1838,33 +1951,42 @@ export default function App() {
               onTogglePinGenre={handleTogglePinGenre}
             />
 
-            <ShowHeaderCard
-              show={
-                hasSecondaryLanguage
-                  ? { ...(effectiveActiveShow || activeShow), language: effectiveTmdbLanguage }
-                  : {
-                      ...(effectiveActiveShow || activeShow),
-                      language: effectiveTmdbLanguage,
-                      secondaryName: undefined,
-                    }
-              }
-              tmdbExternalIds={activeShow.external_ids}
-              manualOverride={activeManualOverride}
-              onSaveManualExternalIds={handleSaveManualExternalIds}
-              hasTvdbAccess={hasTvdbAccess}
-              tvdbApiKey={tvdbApiKey}
-              tvdbPin={tvdbPin}
-              hasImdbAccess={hasImdbAccess}
-              omdbApiKey={omdbApiKey}
-              shareUrl={shareUrl}
-              totalEpisodes={headerEpisodeCount}
-              selectedSources={selectedSources}
-              sourceLanguages={sourceLanguages}
-              sourceSecondaryLanguages={sourceSecondaryLanguages}
-              tvdbSeasonType={tvdbSeasonType}
-            />
+            <div
+              ref={stickyTopRef}
+              className={`space-y-2.5 md:sticky md:top-0 md:z-20 transition-[background-color,border-color,padding] duration-150 ${
+                isHeaderScrolled
+                  ? 'md:bg-[#0d0d10]/95 md:backdrop-blur-md md:pt-2 md:pb-2.5 md:border-b md:border-[#272732]/90'
+                  : ''
+              }`}
+            >
+              <ShowHeaderCard
+                show={
+                  hasSecondaryLanguage
+                    ? { ...(effectiveActiveShow || activeShow), language: effectiveTmdbLanguage }
+                    : {
+                        ...(effectiveActiveShow || activeShow),
+                        language: effectiveTmdbLanguage,
+                        secondaryName: undefined,
+                      }
+                }
+                tmdbExternalIds={activeShow.external_ids}
+                manualOverride={activeManualOverride}
+                onSaveManualExternalIds={handleSaveManualExternalIds}
+                hasTvdbAccess={hasTvdbAccess}
+                tvdbApiKey={tvdbApiKey}
+                tvdbPin={tvdbPin}
+                hasImdbAccess={hasImdbAccess}
+                omdbApiKey={omdbApiKey}
+                shareUrl={shareUrl}
+                totalEpisodes={headerEpisodeCount}
+                selectedSources={selectedSources}
+                sourceLanguages={sourceLanguages}
+                sourceSecondaryLanguages={sourceSecondaryLanguages}
+                tvdbSeasonType={tvdbSeasonType}
+                compact={isHeaderScrolled}
+              />
 
-            <EpisodeControls
+              <EpisodeControls
               query={epQuery}
               onQueryChange={val => setEpQuery(val)}
               onClearQuery={() => setEpQuery('')}
@@ -1923,7 +2045,8 @@ export default function App() {
               }
               onExportCsv={handleExportCsv}
               onCopyMarkdown={handleCopyMarkdown}
-            />
+              />
+            </div>
 
             {isSingleMode ? (
               <EpisodeList
@@ -1974,7 +2097,10 @@ export default function App() {
                 overviewsExpandedPreference={overviewsExpandedPreference}
                 overviewsEpoch={overviewsEpoch}
                 activeDiffRowKey={activeDiffRowKey}
+                activeDiffIndex={activeDiffIndex}
+                diffNavCount={diffNavRowKeys.length}
                 diffNavEpoch={diffNavEpoch}
+                onNavigateDiff={handleNavigateDiff}
                 pendingLink={pendingLink}
                 hasManualPairings={hasManualPairings}
                 onStartLink={setPendingLink}
@@ -2006,6 +2132,8 @@ export default function App() {
                 }}
               />
             )}
+
+            <SeasonNavigator items={seasonNavItems} />
           </div>
         )}
       </main>

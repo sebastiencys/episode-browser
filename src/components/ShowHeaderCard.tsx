@@ -54,6 +54,7 @@ interface ShowHeaderCardProps {
   sourceLanguages: Partial<Record<EpisodeSource, TitleLanguage>>;
   sourceSecondaryLanguages: Partial<Record<EpisodeSource, TitleLanguage>>;
   tvdbSeasonType: TvdbSeasonType;
+  compact?: boolean;
 }
 
 const TVDB_ORDER_LABELS: Record<TvdbSeasonType, string> = {
@@ -79,6 +80,7 @@ export function ShowHeaderCard({
   sourceLanguages,
   sourceSecondaryLanguages,
   tvdbSeasonType,
+  compact = false,
 }: ShowHeaderCardProps) {
   const [posterFailed, setPosterFailed] = useState(false);
   const [isEditingIds, setIsEditingIds] = useState(false);
@@ -300,6 +302,45 @@ export function ShowHeaderCard({
   };
 
   const activeSourceLabel = selectedSources.map(formatSourceName).join(' + ');
+  const isCompact = compact && !isEditingIds;
+
+  if (isCompact) {
+    return (
+      <section
+        aria-label={`Informations sur ${title}`}
+        className="bg-[#141418]/95 border border-[#272732] rounded-lg px-3.5 py-2 flex items-center justify-between gap-3"
+      >
+        <h2 className="font-display text-base sm:text-lg font-bold text-[#f3f4f8] tracking-tight truncate min-w-0">
+          {title}
+          {show.secondaryName && (
+            <span className="text-[#9ca0b5] font-medium text-sm sm:text-base">
+              {' '}
+              ({show.secondaryName})
+            </span>
+          )}
+        </h2>
+
+        <button
+          type="button"
+          onClick={() => void handleCopyShareLink()}
+          title="Copier le lien direct vers cette série et sa vue actuelle"
+          className="inline-flex items-center gap-1.5 bg-[#18181f] hover:bg-[#23232e] border border-[#2c2c38] text-[#c7c9d8] hover:text-[#66d9f7] text-xs font-semibold px-2.5 py-1 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          {copiedLink ? (
+            <>
+              <Check className="w-3.5 h-3.5 text-[#90cea1]" aria-hidden="true" />
+              <span className="text-[#90cea1]">Copié</span>
+            </>
+          ) : (
+            <>
+              <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Lien</span>
+            </>
+          )}
+        </button>
+      </section>
+    );
+  }
 
   return (
     <section

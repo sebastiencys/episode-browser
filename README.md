@@ -1,10 +1,3 @@
-## TODO :
--peut-être qu'on pourrait fixer le haut de la page (jusqu'aux filtres d'épisodes) pour pouvoir y accéder même quand on descend de la page (par exemple pour cliquer sur écart suivant/précédent). Cependant, il faudrait réduire la section ciblée quand on descend, par exemple en ne mettant plsu que le titre uniquement, et ça se "redéplie" si on remonte en haut de page
--on pourrait imaginer un navigateur slider à droite contenant les saisons pour pouvoir naviguer rapidement
--quand on clique sur écart suivant/précédent, on pourrait avoir une flèche à droite de l'encart pour aller à l'écart suivant/précédent
--
-
-
 # Series Episode Browser
 
 Explorateur et comparateur d'épisodes de séries TV permettant d'afficher côte à côte les données **TMDB**, **TVDB** et **IMDb (via OMDb)**, d'aligner les épisodes par numérotation, nom ou date, d'identifier les épisodes finaux (mi-saison, saison, série) et de gérer manuellement les IDs externes lorsque la fiche TMDB est incomplète.

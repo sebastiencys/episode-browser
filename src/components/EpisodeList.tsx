@@ -498,7 +498,12 @@ export function EpisodeList({
         const seasonLabel = season === 0 ? 'Saison 0 (Spéciaux)' : `Saison ${season}`;
 
         return (
-          <section key={season} className="space-y-2" aria-label={seasonLabel}>
+          <section
+            key={season}
+            data-season-section={season}
+            className="space-y-2 scroll-mt-4 md:scroll-mt-[var(--sticky-header-offset,220px)]"
+            aria-label={seasonLabel}
+          >
             <div className="flex items-center rounded-lg bg-[#141418] border border-[#272732] overflow-hidden">
               <button
                 type="button"
