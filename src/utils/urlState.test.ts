@@ -79,3 +79,24 @@ test('buildAppUrlSearch omits redundant single-source flags and preserves sharea
     '?tv=1396&sources=tmdb&season=0'
   );
 });
+
+test('parseAppUrlState and buildAppUrlSearch support /?q= and /?search= without tv=', () => {
+  assert.deepEqual(parseAppUrlState('?q=Mad%20Men'), {
+    tvId: null,
+    searchQuery: 'Mad Men',
+  });
+  assert.deepEqual(parseAppUrlState('?search=Breaking+Bad'), {
+    tvId: null,
+    searchQuery: 'Breaking Bad',
+  });
+  assert.deepEqual(parseAppUrlState('?q=%20&search=Severance'), {
+    tvId: null,
+    searchQuery: 'Severance',
+  });
+  assert.deepEqual(parseAppUrlState('?tv=invalid&q=Lost'), {
+    tvId: null,
+    searchQuery: 'Lost',
+  });
+  assert.equal(buildAppUrlSearch({ tvId: null, searchQuery: '  Mad Men  ' }), '?q=Mad+Men');
+  assert.equal(buildAppUrlSearch({ tvId: null, searchQuery: '   ' }), '');
+});

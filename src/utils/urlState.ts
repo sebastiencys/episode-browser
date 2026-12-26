@@ -20,6 +20,7 @@ const VALID_DIFF_FILTERS = new Set<DiffFilterKind>([
 
 export interface ParsedAppUrlState {
   tvId: number | null;
+  searchQuery?: string;
   sources?: EpisodeSource[];
   syncMode?: EpisodeSyncMode;
   tvdbSeasonType?: TvdbSeasonType;
@@ -39,7 +40,9 @@ export function parseAppUrlState(search: string): ParsedAppUrlState {
       : null;
 
   if (!tvId) {
-    return { tvId: null };
+    const rawSearch = params.get('q')?.trim() || params.get('search')?.trim() || '';
+    const searchQuery = rawSearch ? rawSearch.slice(0, 120) : undefined;
+    return searchQuery ? { tvId: null, searchQuery } : { tvId: null };
   }
 
   const rawSources = params.get('sources')?.trim();
@@ -111,6 +114,7 @@ export function parseAppUrlState(search: string): ParsedAppUrlState {
 
 export function buildAppUrlSearch(state: {
   tvId: number | null;
+  searchQuery?: string;
   sources?: EpisodeSource[];
   syncMode?: EpisodeSyncMode;
   tvdbSeasonType?: TvdbSeasonType;
@@ -120,7 +124,13 @@ export function buildAppUrlSearch(state: {
   diffFilter?: DiffFilterKind;
   query?: string;
 }): string {
-  if (!state.tvId) return '';
+  if (!state.tvId) {
+    const cleanSearch = state.searchQuery?.trim();
+    if (!cleanSearch) return '';
+    const params = new URLSearchParams();
+    params.set('q', cleanSearch.slice(0, 120));
+    return `?${params.toString()}`;
+  }
   const params = new URLSearchParams();
   params.set('tv', String(state.tvId));
   if (state.sources && state.sources.length > 0) {

@@ -617,7 +617,7 @@ export default function App() {
   );
 
   const handleRunSearch = useCallback(
-    async (rawQuery: string) => {
+    async (rawQuery: string, options?: { fromHistory?: boolean }) => {
       const q = rawQuery.trim();
       setSearchQuery(rawQuery);
       if (!q) {
@@ -655,13 +655,27 @@ export default function App() {
         const results = await searchTmdbShows(q, apiKey, primaryLanguage);
         if (results.length === 1) {
           setIsSearching(false);
-          await handleLoadShowById(results[0].id, results[0]);
+          await handleLoadShowById(results[0].id, results[0], {
+            fromHistory: options?.fromHistory,
+          });
           return;
         }
         activeShowIdRef.current = null;
         pendingAutoLoadRef.current = null;
         setActiveShow(null);
         setSearchResults(results);
+        if (!options?.fromHistory && typeof window !== 'undefined') {
+          const nextSearch = buildAppUrlSearch({ tvId: null, searchQuery: q });
+          const targetUrl = `${window.location.pathname}${nextSearch}`;
+          if (window.location.search !== nextSearch) {
+            const currentParsed = parseAppUrlState(window.location.search);
+            if (!currentParsed.tvId && currentParsed.searchQuery) {
+              window.history.replaceState({ searchQuery: q }, '', targetUrl);
+            } else {
+              window.history.pushState({ searchQuery: q }, '', targetUrl);
+            }
+          }
+        }
         if (results.length === 0) {
           const movies = await searchTmdbMovies(q, apiKey, primaryLanguage).catch(() => []);
           setMovieFallbackResults(movies);
@@ -922,16 +936,21 @@ export default function App() {
     }
   }, [activeShow, loadExternalSource]);
 
-  // Open show from initial shareable URL (?tv=...) once server status is checked
+  // Open show (?tv=...) or run search (/?q=... or /?search=...) from initial URL once server status is checked
   useEffect(() => {
     if (!serverStatusChecked || initialUrlHandledRef.current || typeof window === 'undefined') {
       return;
     }
     initialUrlHandledRef.current = true;
     const parsed = parseAppUrlState(window.location.search);
-    if (!parsed.tvId) return;
-    void handleLoadShowById(parsed.tvId, undefined, { urlOverrides: parsed, fromHistory: true });
-  }, [handleLoadShowById, serverStatusChecked]);
+    if (parsed.tvId) {
+      void handleLoadShowById(parsed.tvId, undefined, { urlOverrides: parsed, fromHistory: true });
+      return;
+    }
+    if (parsed.searchQuery) {
+      void handleRunSearch(parsed.searchQuery, { fromHistory: true });
+    }
+  }, [handleLoadShowById, handleRunSearch, serverStatusChecked]);
 
   // Keep URL query params synced with active comparison view
   useEffect(() => {
@@ -970,9 +989,11 @@ export default function App() {
     const onPopState = () => {
       const parsed = parseAppUrlState(window.location.search);
       if (!parsed.tvId) {
-        if (activeShowIdRef.current !== null) {
-          handleGoBack(true);
+        if (parsed.searchQuery) {
+          void handleRunSearch(parsed.searchQuery, { fromHistory: true });
+          return;
         }
+        handleGoBack(true);
         return;
       }
       if (parsed.tvId !== activeShowIdRef.current) {
@@ -993,7 +1014,7 @@ export default function App() {
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [handleGoBack, handleLoadShowById]);
+  }, [handleGoBack, handleLoadShowById, handleRunSearch]);
 
   const reloadTmdbInPlace = useCallback(
     async (
