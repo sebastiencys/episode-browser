@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  Copy,
   ExternalLink,
   Flag,
   Link2,
@@ -40,9 +41,11 @@ import {
   splitHighlightSegments,
   textMatchesSearch,
 } from '../utils/episodeSearch';
+import { DUPLICATE_REASON_LABELS } from '../utils/duplicateEpisodes';
 import type {
   AlignedEpisodeRow,
   AlignedSeasonGroup,
+  AttachedDuplicateEpisode,
   EpisodeMatchInfo,
 } from '../utils/episodeSync';
 import { getFinaleLabel } from '../utils/finaleDetector';
@@ -638,6 +641,125 @@ function ComparisonCell({
   );
 }
 
+function AttachedDuplicateCard({
+  source,
+  showId,
+  tvdbId,
+  imdbId,
+  dup,
+  referenceAir,
+  query,
+  overviewsExpandedPreference,
+  overviewsEpoch,
+}: {
+  source: EpisodeSource;
+  showId: number;
+  tvdbId?: number | null;
+  imdbId?: string | null;
+  dup: AttachedDuplicateEpisode;
+  referenceAir: string | null;
+  query: string;
+  overviewsExpandedPreference: boolean;
+  overviewsEpoch: number;
+}) {
+  const [showOverview, setShowOverview] = useState(overviewsExpandedPreference);
+
+  useEffect(() => {
+    setShowOverview(overviewsExpandedPreference);
+  }, [overviewsEpoch, overviewsExpandedPreference]);
+
+  const ep = dup.episode;
+  const sourceLabel = source === 'tvdb' ? 'TVDB' : source === 'imdb' ? 'IMDb' : 'TMDB';
+  const epUrl =
+    ep.externalUrl ||
+    (source === 'tmdb'
+      ? tmdbEpisodeUrl(showId, ep.s, ep.e)
+      : source === 'tvdb' && tvdbId
+        ? tvdbSeriesUrl(tvdbId)
+        : source === 'imdb' && imdbId
+          ? imdbSeasonUrl(imdbId, ep.s)
+          : null);
+  const deltaDays = computeDateDeltaDays(ep.air || null, referenceAir);
+  const deltaLabel = deltaDays !== null && deltaDays !== 0 ? formatDateDeltaLabel(deltaDays) : '';
+
+  return (
+    <div
+      data-source={source}
+      data-episode-code={ep.code}
+      data-duplicate-attached="true"
+      className="rounded-lg border border-rose-400/35 bg-rose-500/[0.05] px-3 py-2 flex flex-col gap-1 transition-colors"
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+          <span
+            title={DUPLICATE_REASON_LABELS[dup.reason]}
+            className="inline-flex items-center gap-1 rounded border border-rose-400/45 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-200 whitespace-nowrap"
+          >
+            <Copy className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+            <span>Doublon suspecté</span>
+          </span>
+          <span className="font-mono text-xs font-semibold tabular-nums text-rose-200/90">
+            {ep.code}
+          </span>
+        </div>
+
+        {epUrl && (
+          <a
+            href={epUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`Ouvrir ${ep.code} sur ${sourceLabel}`}
+            title={`Ouvrir ${ep.code} sur ${sourceLabel}`}
+            className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[#8e90a6] hover:text-[#66d9f7] transition-colors whitespace-nowrap shrink-0"
+          >
+            <span>{sourceLabel}</span>
+            <ExternalLink className="w-3 h-3" aria-hidden="true" />
+          </a>
+        )}
+      </div>
+
+      <div className="text-xs font-semibold text-[#e6e7ef] leading-snug">
+        <HighlightedText text={ep.title || 'Sans titre'} query={query} />
+        {ep.secondaryTitle && (
+          <span className="text-[#9ca0b5] font-normal"> ({ep.secondaryTitle})</span>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#9ca0b5] tabular-nums">
+        <span>{ep.air ? formatFrenchDate(ep.air) : 'Date inconnue'}</span>
+        {deltaLabel && <span className="text-amber-300/90">({deltaLabel})</span>}
+        {ep.rating > 0 && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span>
+              ★ {ep.rating.toFixed(1)}
+              {ep.votes > 0 ? ` (${ep.votes})` : ''}
+            </span>
+          </>
+        )}
+      </div>
+
+      {ep.overview && (
+        <div>
+          <button
+            type="button"
+            onClick={() => setShowOverview(prev => !prev)}
+            aria-expanded={showOverview}
+            className="text-[11px] font-medium text-[#7e819a] hover:text-[#e6e7ef] transition-colors cursor-pointer"
+          >
+            {showOverview ? 'Masquer le résumé ▴' : 'Résumé ▾'}
+          </button>
+          {showOverview && (
+            <p className="text-xs text-[#a9abc0] mt-1 leading-relaxed">
+              <HighlightedText text={ep.overview} query={query} />
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function buildDiffSummary(diffs: AlignedEpisodeRow['diffs']): string[] {
   const notes: string[] = [];
   if (diffs.hasMissing) notes.push('Absent sur une source');
@@ -934,6 +1056,14 @@ export function EpisodeComparisonList({
                       ).length;
                       const isActiveDiffRow = activeDiffRowKey === row.key;
 
+                      const attachedDupLabels = selectedSources.flatMap(source => {
+                        const list = row.duplicateEpisodesBySource?.[source] || [];
+                        if (list.length === 0) return [];
+                        const sName =
+                          source === 'tvdb' ? 'TVDB' : source === 'imdb' ? 'IMDb' : 'TMDB';
+                        return [`${sName} : ${list.map(d => d.episode.code).join(', ')}`];
+                      });
+
                       return (
                         <div
                           key={row.key}
@@ -947,6 +1077,7 @@ export function EpisodeComparisonList({
                         >
                           {(diffNotes.length > 0 ||
                             row.isManualDetached ||
+                            attachedDupLabels.length > 0 ||
                             (isActiveDiffRow && diffNavCount > 1 && onNavigateDiff)) && (
                             <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-amber-300/85 font-medium">
                               <div className="flex flex-wrap items-center gap-1.5 min-w-0">
@@ -955,6 +1086,14 @@ export function EpisodeComparisonList({
                                     <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
                                     <span>{diffNotes.join(' · ')}</span>
                                   </>
+                                )}
+                                {attachedDupLabels.length > 0 && (
+                                  <span className="inline-flex items-center gap-1 rounded border border-rose-400/40 bg-rose-500/10 px-1.5 py-0 text-[10px] text-rose-200">
+                                    <Copy className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                                    <span>
+                                      Doublon suspecté rattaché ({attachedDupLabels.join(' · ')})
+                                    </span>
+                                  </span>
                                 )}
                                 {row.isManualDetached && (
                                   <span className="inline-flex items-center rounded border border-[#2c2c38] bg-[#18181f] px-1.5 py-0 text-[10px] text-[#9ca0b5]">
@@ -998,41 +1137,66 @@ export function EpisodeComparisonList({
                           )}
 
                           <div className={`grid ${gridColsClass} gap-2.5 items-stretch`}>
-                            {selectedSources.map(source => (
-                              <ComparisonCell
-                                key={`${row.key}-${source}`}
-                                source={source}
-                                showId={showId}
-                                tvdbId={tvdbId}
-                                imdbId={imdbId}
-                                providerPrimaryLanguage={
-                                  sourceLanguages[source] ||
-                                  (source === 'imdb' ? 'en-US' : DEFAULT_PRIMARY_LANGUAGE)
-                                }
-                                ep={row.cells[source] ?? null}
-                                query={query}
-                                syncMode={syncMode}
-                                isSourceLoading={Boolean(sourceLoading[source])}
-                                sourceError={sourceErrors[source] || ''}
-                                row={row}
-                                matchInfo={row.matchInfoBySource?.[source]}
-                                referenceAir={referenceEp?.air ?? null}
-                                referenceTitle={
-                                  row.cells[source] && referenceEp
-                                    ? resolveBestReferenceTitle(row.cells[source]!, referenceEp)
-                                    : null
-                                }
-                                isReferenceSource={source === referenceSource}
-                                presentSourcesCount={presentSourcesCount}
-                                overviewsExpandedPreference={overviewsExpandedPreference}
-                                overviewsEpoch={overviewsEpoch}
-                                pendingLink={pendingLink}
-                                onStartLink={onStartLink}
-                                onCompleteLink={onCompleteLink}
-                                onDetachCell={onDetachCell}
-                                onRestoreDetached={onRestoreDetached}
-                              />
-                            ))}
+                            {selectedSources.map(source => {
+                              const attachedDups = row.duplicateEpisodesBySource?.[source] || [];
+                              const cell = (
+                                <ComparisonCell
+                                  key={`${row.key}-${source}`}
+                                  source={source}
+                                  showId={showId}
+                                  tvdbId={tvdbId}
+                                  imdbId={imdbId}
+                                  providerPrimaryLanguage={
+                                    sourceLanguages[source] ||
+                                    (source === 'imdb' ? 'en-US' : DEFAULT_PRIMARY_LANGUAGE)
+                                  }
+                                  ep={row.cells[source] ?? null}
+                                  query={query}
+                                  syncMode={syncMode}
+                                  isSourceLoading={Boolean(sourceLoading[source])}
+                                  sourceError={sourceErrors[source] || ''}
+                                  row={row}
+                                  matchInfo={row.matchInfoBySource?.[source]}
+                                  referenceAir={referenceEp?.air ?? null}
+                                  referenceTitle={
+                                    row.cells[source] && referenceEp
+                                      ? resolveBestReferenceTitle(row.cells[source]!, referenceEp)
+                                      : null
+                                  }
+                                  isReferenceSource={source === referenceSource}
+                                  presentSourcesCount={presentSourcesCount}
+                                  overviewsExpandedPreference={overviewsExpandedPreference}
+                                  overviewsEpoch={overviewsEpoch}
+                                  pendingLink={pendingLink}
+                                  onStartLink={onStartLink}
+                                  onCompleteLink={onCompleteLink}
+                                  onDetachCell={onDetachCell}
+                                  onRestoreDetached={onRestoreDetached}
+                                />
+                              );
+
+                              if (attachedDups.length === 0) return cell;
+
+                              return (
+                                <div key={`${row.key}-${source}`} className="flex flex-col gap-1.5">
+                                  {cell}
+                                  {attachedDups.map(dup => (
+                                    <AttachedDuplicateCard
+                                      key={`${row.key}-${source}-dup-${dup.episode.code}-${dup.episode.episodeId ?? dup.episode.air}`}
+                                      source={source}
+                                      showId={showId}
+                                      tvdbId={tvdbId}
+                                      imdbId={imdbId}
+                                      dup={dup}
+                                      referenceAir={row.cells[source]?.air ?? referenceEp?.air ?? null}
+                                      query={query}
+                                      overviewsExpandedPreference={overviewsExpandedPreference}
+                                      overviewsEpoch={overviewsEpoch}
+                                    />
+                                  ))}
+                                </div>
+                              );
+                            })}
                           </div>
                         </div>
                       );

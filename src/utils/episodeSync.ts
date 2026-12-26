@@ -68,6 +68,18 @@ export interface EpisodeMatchInfo {
   matchedByNumber: boolean;
 }
 
+export type DuplicateReason =
+  | 'exact_title_and_date'
+  | 'exact_title'
+  | 'same_date_similar_title'
+  | 'similar_title';
+
+export interface AttachedDuplicateEpisode {
+  episode: ClassifiedEpisode;
+  reason: DuplicateReason;
+  similarity: number;
+}
+
 export interface AlignedEpisodeRow {
   key: string;
   sortSeason: number;
@@ -75,6 +87,7 @@ export interface AlignedEpisodeRow {
   cells: Partial<Record<EpisodeSource, ClassifiedEpisode | null>>;
   diffs: EpisodeRowDiffs;
   matchInfoBySource?: Partial<Record<EpisodeSource, EpisodeMatchInfo>>;
+  duplicateEpisodesBySource?: Partial<Record<EpisodeSource, AttachedDuplicateEpisode[]>>;
   manualPairingId?: string;
   isManualDetached?: boolean;
 }
@@ -217,7 +230,7 @@ function sumTokenChars(tokens: Iterable<string>): number {
   return total;
 }
 
-function titleSimilarity(aNorm: string, bNorm: string): number {
+export function titleSimilarity(aNorm: string, bNorm: string): number {
   if (!aNorm || !bNorm) return 0;
   if (aNorm === bNorm) return 1;
 
@@ -283,6 +296,77 @@ function titleSimilarity(aNorm: string, bNorm: string): number {
 
   return charJaccard;
 }
+
+const GENERIC_EPISODE_TITLE_RE =
+  /^(?:episode|ep|emission|special|hors serie|bonus|part|partie|chapter|chapitre|pilote|pilot|finale|tba|tbd|untitled|sans titre|a venir|inconnu|unknown|to be announced|to be determined|preview|trailer|bande annonce|recap|resume)(?:\s+\d+)?$/;
+
+const MIN_DUP_NORM_LENGTH = 3;
+const DUP_SAME_DATE_MIN_SIM = 0.72;
+const DUP_SIMILAR_TITLE_MIN_SIM = 0.85;
+
+export function normalizeTitleForDuplicate(title?: string | null): string {
+  // Replace apostrophes with spaces so French elisions like "L’affaire" match "Affaire"
+  // (single-letter tokens like "l", "d", "n" are filtered by STOPWORDS in titleSimilarity).
+  const spaced = (title || '').replace(/['’`]/g, ' ');
+  return normalizeEpisodeTitle(spaced);
+}
+
+export function isGenericEpisodeTitle(normTitle: string): boolean {
+  if (!normTitle || normTitle.length < MIN_DUP_NORM_LENGTH) return true;
+  if (/^\d+$/.test(normTitle)) return true;
+  return GENERIC_EPISODE_TITLE_RE.test(normTitle);
+}
+
+export function evaluateDuplicateEpisodeMatch(
+  a: { normTitle: string; normSecondary: string; hasUsablePrimary: boolean; hasUsableSecondary: boolean; air: string },
+  b: { normTitle: string; normSecondary: string; hasUsablePrimary: boolean; hasUsableSecondary: boolean; air: string }
+): { reason: DuplicateReason; similarity: number } | null {
+  let bestScore = 0;
+  let hasExactTitle = false;
+
+  if (a.hasUsablePrimary && b.hasUsablePrimary) {
+    if (a.normTitle === b.normTitle) {
+      hasExactTitle = true;
+      bestScore = 1;
+    } else {
+      bestScore = Math.max(bestScore, titleSimilarity(a.normTitle, b.normTitle));
+    }
+  }
+
+  if (!hasExactTitle && a.hasUsableSecondary && b.hasUsableSecondary) {
+    if (a.normSecondary === b.normSecondary) {
+      hasExactTitle = true;
+      bestScore = 1;
+    } else {
+      bestScore = Math.max(bestScore, titleSimilarity(a.normSecondary, b.normSecondary));
+    }
+  }
+
+  if (bestScore === 0) return null;
+
+  const sameAirDate = Boolean(a.air && b.air && a.air === b.air);
+
+  if (hasExactTitle && sameAirDate) {
+    return { reason: 'exact_title_and_date', similarity: 1 };
+  }
+  if (hasExactTitle) {
+    return { reason: 'exact_title', similarity: 1 };
+  }
+  if (sameAirDate && bestScore >= DUP_SAME_DATE_MIN_SIM) {
+    return { reason: 'same_date_similar_title', similarity: bestScore };
+  }
+  if (bestScore >= DUP_SIMILAR_TITLE_MIN_SIM) {
+    return { reason: 'similar_title', similarity: bestScore };
+  }
+  return null;
+}
+
+const DUP_REASON_RANK: Record<DuplicateReason, number> = {
+  exact_title_and_date: 4,
+  exact_title: 3,
+  same_date_similar_title: 2,
+  similar_title: 1,
+};
 
 function parseOptionalBaseLang(locale?: string | null): string | null {
   const clean = (locale || '').trim();
@@ -644,7 +728,106 @@ function buildRowsByName(
     }
   }
 
+  // Post-pass: attach orphan single-source episodes that look like duplicates of an already-matched
+  // bucket (e.g. TVDB S03E05 sharing the same title as TMDB S01E05 + TVDB S01E05) directly onto
+  // that bucket instead of displaying a misleading "Absent sur une source" orphan row at the bottom.
+  const duplicateAttachmentsByBucketId = new Map<
+    number,
+    Partial<Record<EpisodeSource, AttachedDuplicateEpisode[]>>
+  >();
+  const removedBucketIds = new Set<number>();
+
+  if (loadedSources.length >= 2) {
+    const buildDupMeta = (ep: ClassifiedEpisode) => {
+      const normTitle = normalizeTitleForDuplicate(ep.title);
+      const normSecondary = normalizeTitleForDuplicate(ep.secondaryTitle);
+      return {
+        normTitle,
+        normSecondary,
+        hasUsablePrimary: !isGenericEpisodeTitle(normTitle),
+        hasUsableSecondary: !isGenericEpisodeTitle(normSecondary),
+        air: (ep.air || '').trim(),
+      };
+    };
+
+    const anchorCandidates = buckets
+      .map(bucket => {
+        const presentSources = loadedSources.filter(src => Boolean(bucket.cells[src]));
+        if (presentSources.length < 2) return null;
+        return {
+          bucket,
+          metas: presentSources.map(src => buildDupMeta(bucket.cells[src]!)),
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+
+    if (anchorCandidates.length > 0) {
+      for (const bucket of buckets) {
+        const presentSources = loadedSources.filter(src => Boolean(bucket.cells[src]));
+        if (presentSources.length !== 1) continue;
+
+        const orphanSrc = presentSources[0];
+        const orphanEp = bucket.cells[orphanSrc];
+        if (!orphanEp) continue;
+        const orphanMeta = buildDupMeta(orphanEp);
+        if (!orphanMeta.hasUsablePrimary && !orphanMeta.hasUsableSecondary) continue;
+
+        let bestAnchor: NameBucket | null = null;
+        let bestMatch: { reason: DuplicateReason; similarity: number } | null = null;
+
+        for (const anchor of anchorCandidates) {
+          if (anchor.bucket.id === bucket.id) continue;
+          // Anchor must already have an episode for orphanSrc AND at least one other source
+          if (!anchor.bucket.cells[orphanSrc]) continue;
+
+          let anchorBest: { reason: DuplicateReason; similarity: number } | null = null;
+          for (const m of anchor.metas) {
+            const match = evaluateDuplicateEpisodeMatch(orphanMeta, m);
+            if (!match) continue;
+            if (
+              !anchorBest ||
+              DUP_REASON_RANK[match.reason] > DUP_REASON_RANK[anchorBest.reason] ||
+              (DUP_REASON_RANK[match.reason] === DUP_REASON_RANK[anchorBest.reason] &&
+                match.similarity > anchorBest.similarity)
+            ) {
+              anchorBest = match;
+            }
+          }
+          if (!anchorBest) continue;
+
+          if (
+            !bestMatch ||
+            DUP_REASON_RANK[anchorBest.reason] > DUP_REASON_RANK[bestMatch.reason] ||
+            (DUP_REASON_RANK[anchorBest.reason] === DUP_REASON_RANK[bestMatch.reason] &&
+              anchorBest.similarity > bestMatch.similarity)
+          ) {
+            bestMatch = anchorBest;
+            bestAnchor = anchor.bucket;
+          }
+        }
+
+        if (bestAnchor && bestMatch) {
+          let bySource = duplicateAttachmentsByBucketId.get(bestAnchor.id);
+          if (!bySource) {
+            bySource = {};
+            duplicateAttachmentsByBucketId.set(bestAnchor.id, bySource);
+          }
+          const list = bySource[orphanSrc] ?? [];
+          list.push({
+            episode: orphanEp,
+            reason: bestMatch.reason,
+            similarity: bestMatch.similarity,
+          });
+          list.sort((a, b) => a.episode.s - b.episode.s || a.episode.e - b.episode.e);
+          bySource[orphanSrc] = list;
+          removedBucketIds.add(bucket.id);
+        }
+      }
+    }
+  }
+
   return buckets
+    .filter(bucket => !removedBucketIds.has(bucket.id))
     .map(bucket => {
       const cells: Partial<Record<EpisodeSource, ClassifiedEpisode | null>> = {};
       let primaryEp: ClassifiedEpisode | null = null;
@@ -657,6 +840,7 @@ function buildRowsByName(
       }
       const sortSeason = primaryEp ? primaryEp.s : bucket.anchorSeason;
       const sortEpisode = primaryEp ? primaryEp.e : bucket.anchorEpisode;
+      const attached = duplicateAttachmentsByBucketId.get(bucket.id);
 
       return {
         key: `name-${bucket.id}`,
@@ -666,6 +850,8 @@ function buildRowsByName(
         diffs: computeRowDiffs(cells, loadedSources),
         matchInfoBySource:
           Object.keys(bucket.matchInfoBySource).length > 0 ? bucket.matchInfoBySource : undefined,
+        duplicateEpisodesBySource:
+          attached && Object.keys(attached).length > 0 ? attached : undefined,
       };
     })
     .sort((a, b) => a.sortSeason - b.sortSeason || a.sortEpisode - b.sortEpisode);
@@ -905,7 +1091,12 @@ export function alignEpisodesAcrossSources(options: {
           const present = orderedSources
             .map(src => row.cells[src])
             .filter((ep): ep is ClassifiedEpisode => Boolean(ep));
-          return present.some(ep => String(ep.s) === String(options.season));
+          if (present.some(ep => String(ep.s) === String(options.season))) return true;
+          return orderedSources.some(src =>
+            (row.duplicateEpisodesBySource?.[src] || []).some(
+              dup => String(dup.episode.s) === String(options.season)
+            )
+          );
         });
 
   const cleanQuery = options.query.trim();
@@ -913,7 +1104,10 @@ export function alignEpisodesAcrossSources(options: {
     ? seasonScoped.filter(row =>
         orderedSources.some(src => {
           const ep = row.cells[src];
-          return ep ? episodeMatchesQuery(ep, cleanQuery) : false;
+          if (ep && episodeMatchesQuery(ep, cleanQuery)) return true;
+          return (row.duplicateEpisodesBySource?.[src] || []).some(dup =>
+            episodeMatchesQuery(dup.episode, cleanQuery)
+          );
         })
       )
     : seasonScoped;

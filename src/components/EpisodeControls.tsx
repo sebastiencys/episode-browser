@@ -60,6 +60,8 @@ interface EpisodeControlsProps {
   canExportCsv: boolean;
   onExportCsv: () => void;
   onCopyMarkdown: () => Promise<boolean>;
+  duplicateGroupsCount?: number;
+  onOpenDuplicatesModal?: () => void;
 }
 
 const SYNC_OPTIONS: Array<{ value: EpisodeSyncMode; label: string; title: string }> = [
@@ -128,6 +130,8 @@ export function EpisodeControls({
   canExportCsv,
   onExportCsv,
   onCopyMarkdown,
+  duplicateGroupsCount = 0,
+  onOpenDuplicatesModal,
 }: EpisodeControlsProps) {
   const [copiedMd, setCopiedMd] = useState(false);
   const tmdbSelected = selectedSources.includes('tmdb');
@@ -395,6 +399,18 @@ export function EpisodeControls({
               </div>
             )}
           </div>
+        )}
+
+        {duplicateGroupsCount > 0 && onOpenDuplicatesModal && (
+          <button
+            type="button"
+            onClick={onOpenDuplicatesModal}
+            title="Afficher les épisodes possiblement en double"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-rose-400/60 bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums"
+          >
+            <Copy className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Doublons ({duplicateGroupsCount})</span>
+          </button>
         )}
 
         {canExportCsv && (

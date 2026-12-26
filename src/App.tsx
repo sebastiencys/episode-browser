@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { DuplicateEpisodesModal } from './components/DuplicateEpisodesModal';
 import { EpisodeComparisonList, type PendingManualLink } from './components/EpisodeComparisonList';
 import { EpisodeControls } from './components/EpisodeControls';
 import { EpisodeList } from './components/EpisodeList';
@@ -44,6 +45,7 @@ import {
   parseAppBackupPayload,
   triggerTextDownload,
 } from './utils/dataExport';
+import { detectDuplicatesAcrossSources } from './utils/duplicateEpisodes';
 import { filterEpisodes, normalizeGenres } from './utils/episodeSearch';
 import {
   alignEpisodesAcrossSources,
@@ -313,10 +315,12 @@ export default function App() {
   const [activeDiffRowKey, setActiveDiffRowKey] = useState<string | null>(null);
   const [diffNavEpoch, setDiffNavEpoch] = useState(0);
   const [isHeaderScrolled, setIsHeaderScrolled] = useState(false);
+  const [isDuplicatesModalOpen, setIsDuplicatesModalOpen] = useState(false);
   const stickyTopRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setManualExpandedSeasons({});
+    setIsDuplicatesModalOpen(false);
   }, [collapseEpoch, seasonsCollapsedPreference, activeShow?.id]);
 
   useEffect(() => {
@@ -1751,6 +1755,72 @@ export default function App() {
     sourceLoading,
   ]);
 
+  const duplicatesBySource = useMemo(
+    () =>
+      detectDuplicatesAcrossSources(selectedSources, episodesBySource, {
+        includeSpecials: isSingleMode ? selectedSeason === '0' : isSeason0Expanded,
+      }),
+    [episodesBySource, isSeason0Expanded, isSingleMode, selectedSeason, selectedSources]
+  );
+
+  const duplicateGroupsCount = useMemo(
+    () =>
+      selectedSources.reduce((sum, src) => sum + (duplicatesBySource[src]?.length ?? 0), 0),
+    [duplicatesBySource, selectedSources]
+  );
+
+  const handleJumpToDuplicateEpisode = useCallback(
+    (source: EpisodeSource, ep: ClassifiedEpisode) => {
+      setIsDuplicatesModalOpen(false);
+      if (epQuery.trim() !== '') setEpQuery('');
+      if (isSingleMode) {
+        if (ep.s === 0 || seasonsCollapsedPreference) {
+          setSelectedSeason(String(ep.s));
+        } else if (selectedSeason !== 'all' && selectedSeason !== String(ep.s)) {
+          setSelectedSeason('all');
+        }
+      } else {
+        if (selectedSeason !== 'all' && selectedSeason !== String(ep.s)) {
+          setSelectedSeason('all');
+        }
+        if (onlyDiffs) {
+          setOnlyDiffs(false);
+          setDiffFilter('all');
+        }
+        handleExpandSeason(ep.s);
+      }
+
+      window.setTimeout(() => {
+        const selector = isSingleMode
+          ? `#ep-${CSS.escape(ep.code)}`
+          : `[data-source="${CSS.escape(source)}"][data-episode-code="${CSS.escape(ep.code)}"]`;
+        const el =
+          document.querySelector(selector) ||
+          document.querySelector(`[data-season-section="${ep.s}"]`);
+        if (el instanceof HTMLElement) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          el.classList.add('ring-2', 'ring-[#01b4e4]', 'ring-offset-2', 'ring-offset-[#0d0d10]');
+          window.setTimeout(() => {
+            el.classList.remove(
+              'ring-2',
+              'ring-[#01b4e4]',
+              'ring-offset-2',
+              'ring-offset-[#0d0d10]'
+            );
+          }, 1600);
+        }
+      }, 90);
+    },
+    [
+      epQuery,
+      handleExpandSeason,
+      isSingleMode,
+      onlyDiffs,
+      seasonsCollapsedPreference,
+      selectedSeason,
+    ]
+  );
+
   const seasonNavItems = useMemo<SeasonNavItem[]>(() => {
     if (!activeShow || isLoadingShow) return [];
     if (isSingleMode) {
@@ -2045,6 +2115,8 @@ export default function App() {
               }
               onExportCsv={handleExportCsv}
               onCopyMarkdown={handleCopyMarkdown}
+              duplicateGroupsCount={duplicateGroupsCount}
+              onOpenDuplicatesModal={() => setIsDuplicatesModalOpen(true)}
               />
             </div>
 
@@ -2134,6 +2206,19 @@ export default function App() {
             )}
 
             <SeasonNavigator items={seasonNavItems} />
+
+            <DuplicateEpisodesModal
+              isOpen={isDuplicatesModalOpen}
+              onClose={() => setIsDuplicatesModalOpen(false)}
+              showId={activeShow.id}
+              showTitle={activeShow.name || 'Série'}
+              tvdbId={effectiveExternalIds?.tvdb_id}
+              imdbId={effectiveExternalIds?.imdb_id}
+              selectedSources={selectedSources}
+              duplicatesBySource={duplicatesBySource}
+              isSeason0Ignored={!(isSingleMode ? selectedSeason === '0' : isSeason0Expanded)}
+              onJumpToEpisode={handleJumpToDuplicateEpisode}
+            />
           </div>
         )}
       </main>

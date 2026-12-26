@@ -734,3 +734,79 @@ test('alignEpisodesAcrossSources compares titles per language so matching EN sec
   // Real FR mismatch between TMDB and TVDB is still flagged
   assert.equal(byCode('S01E04')?.diffs.hasTitleMismatch, true);
 });
+
+test('attaches suspected duplicate TVDB orphan onto matched TMDB row in name mode', () => {
+  const tmdb = [
+    makeEp(1, 5, 'Les étonnantes enquêtes du bureau des ovnis', '2020-10-31'),
+  ];
+  const tvdb = [
+    makeEp(1, 5, 'Les étonnantes enquêtes du bureau des ovnis', '2020-10-31'),
+    makeEp(3, 5, 'Les étonnantes enquêtes du bureau des ovnis', '2023-11-05'),
+  ];
+
+  const result = alignEpisodesAcrossSources({
+    sources: ['tmdb', 'tvdb'],
+    episodesBySource: { tmdb, tvdb },
+    loadedSources: ['tmdb', 'tvdb'],
+    syncMode: 'name',
+    query: '',
+    season: 'all',
+  });
+
+  // No orphan Saison 3 "Absent sur une source" row!
+  assert.equal(result.allRowsCount, 1);
+  assert.equal(result.filteredRows[0].diffs.hasMissing, false);
+  const attached = result.filteredRows[0].duplicateEpisodesBySource?.tvdb ?? [];
+  assert.equal(attached.length, 1);
+  assert.equal(attached[0].episode.code, 'S03E05');
+
+  // Searching or filtering by S03E05 / season 3 still finds the parent row
+  const byQuery = alignEpisodesAcrossSources({
+    sources: ['tmdb', 'tvdb'],
+    episodesBySource: { tmdb, tvdb },
+    loadedSources: ['tmdb', 'tvdb'],
+    syncMode: 'name',
+    query: 'S03E05',
+    season: 'all',
+  });
+  assert.equal(byQuery.filteredRows.length, 1);
+
+  const bySeason = alignEpisodesAcrossSources({
+    sources: ['tmdb', 'tvdb'],
+    episodesBySource: { tmdb, tvdb },
+    loadedSources: ['tmdb', 'tvdb'],
+    syncMode: 'name',
+    query: '',
+    season: '3',
+  });
+  assert.equal(bySeason.filteredRows.length, 1);
+});
+
+test('attaches suspected duplicate TMDB orphan symmetrically onto matched row and keeps Part 1/Part 2 separate', () => {
+  const tmdb = [
+    makeEp(1, 1, 'Le secret de la vallée', '2020-01-01'),
+    makeEp(2, 4, 'Le secret de la vallée', '2021-02-01'),
+    makeEp(1, 2, 'Le grand final (Partie 1)', '2020-01-08'),
+    makeEp(1, 3, 'Le grand final (Partie 2)', '2020-01-15'),
+  ];
+  const tvdb = [
+    makeEp(1, 1, 'Le secret de la vallée', '2020-01-01'),
+    makeEp(1, 2, 'Le grand final (Partie 1)', '2020-01-08'),
+  ];
+
+  const result = alignEpisodesAcrossSources({
+    sources: ['tmdb', 'tvdb'],
+    episodesBySource: { tmdb, tvdb },
+    loadedSources: ['tmdb', 'tvdb'],
+    syncMode: 'name',
+    query: '',
+    season: 'all',
+  });
+
+  // S02E04 attaches to S01E01; S01E03 (Partie 2) stays separate!
+  assert.equal(result.allRowsCount, 3);
+  const first = result.filteredRows.find(r => r.cells.tmdb?.code === 'S01E01');
+  assert.equal(first?.duplicateEpisodesBySource?.tmdb?.[0].episode.code, 'S02E04');
+  const part2 = result.filteredRows.find(r => r.cells.tmdb?.code === 'S01E03');
+  assert.equal(part2?.diffs.hasMissing, true);
+});
