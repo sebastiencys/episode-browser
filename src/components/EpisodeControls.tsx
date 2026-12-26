@@ -321,10 +321,11 @@ export function EpisodeControls({
             value={query}
             onChange={e => onQueryChange(e.target.value)}
             aria-label="Filtrer les épisodes"
+            title="Filtrer les épisodes (raccourci : F)"
             placeholder="Filtrer les épisodes (titre, S05E16, date, résumé...)"
-            className="w-full bg-[#141418] border border-[#2c2c38] rounded-lg pl-9 pr-8 py-2 text-sm text-[#e6e7ef] placeholder:text-[#6c6e84] focus:border-[#01b4e4] focus-visible:outline-2 focus-visible:outline-[#01b4e4] focus-visible:outline-offset-2 transition-colors"
+            className="w-full bg-[#141418] border border-[#2c2c38] rounded-lg pl-9 pr-9 py-2 text-sm text-[#e6e7ef] placeholder:text-[#6c6e84] focus:border-[#01b4e4] focus-visible:outline-2 focus-visible:outline-[#01b4e4] focus-visible:outline-offset-2 transition-colors"
           />
-          {query.length > 0 && (
+          {query.length > 0 ? (
             <button
               type="button"
               onClick={onClearQuery}
@@ -334,6 +335,13 @@ export function EpisodeControls({
             >
               <X className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
+          ) : (
+            <kbd
+              aria-hidden="true"
+              className="hidden sm:inline-flex items-center justify-center absolute right-2.5 top-1/2 -translate-y-1/2 px-1.5 py-0.5 rounded border border-[#2c2c38] bg-[#1a1a22] text-[10px] font-mono font-semibold text-[#7e819a] pointer-events-none select-none"
+            >
+              F
+            </kbd>
           )}
         </div>
 

@@ -413,6 +413,7 @@ export function ShowSearchBar({
             aria-autocomplete="list"
             aria-controls={listboxId}
             aria-label="Rechercher une série ou saisir un ID TMDB"
+            title="Rechercher une série (raccourci : / ou Ctrl+K)"
             placeholder={
               compact
                 ? 'Rechercher une série ou ID TMDB...'
@@ -437,7 +438,7 @@ export function ShowSearchBar({
               compact ? 'right-2' : 'right-2.5 gap-1.5'
             }`}
           >
-            {query.length > 0 && (
+            {query.length > 0 ? (
               <button
                 type="button"
                 onMouseDown={e => e.preventDefault()}
@@ -457,6 +458,13 @@ export function ShowSearchBar({
               >
                 <X className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
+            ) : (
+              <kbd
+                aria-hidden="true"
+                className="hidden sm:inline-flex items-center justify-center px-1.5 py-0.5 rounded border border-[#2c2c38] bg-[#1a1a22] text-[10px] font-mono font-semibold text-[#7e819a] pointer-events-none select-none"
+              >
+                /
+              </kbd>
             )}
             {parsedTmdb?.mediaType === 'tv' && (
               <Check

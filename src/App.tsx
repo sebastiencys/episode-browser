@@ -425,11 +425,30 @@ export default function App() {
           searchEl.focus();
           searchEl.select();
         }
+        return;
+      }
+
+      const isBareF =
+        e.key.toLowerCase() === 'f' &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !e.shiftKey &&
+        !isEditable &&
+        !isDuplicatesModalOpen &&
+        !showSourceSettings;
+      if (isBareF) {
+        const filterEl = document.getElementById('ep-search-input') as HTMLInputElement | null;
+        if (filterEl) {
+          e.preventDefault();
+          filterEl.focus();
+          filterEl.select();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pendingLink]);
+  }, [isDuplicatesModalOpen, pendingLink, showSourceSettings]);
 
   useEffect(() => {
     fetchServerSourcesStatus()
